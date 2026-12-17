@@ -60,6 +60,56 @@ jobs:
         with:
           gradle-version: '9.3.1'
 
+      - name: Set up Android SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          if [ ! -d "$SDK_ROOT" ]; then
+            echo "::error::Android SDK directory not found at '$SDK_ROOT'."
+            exit 1
+          fi
+
+          export ANDROID_SDK_ROOT="$SDK_ROOT"
+          export ANDROID_HOME="$SDK_ROOT"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+
+          SDKMANAGER="$(command -v sdkmanager || true)"
+          if [ -z "$SDKMANAGER" ]; then
+            SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -name sdkmanager -type f 2>/dev/null | sort -r | head -n 1 || true)"
+          fi
+          if [ -z "$SDKMANAGER" ] || [ ! -x "$SDKMANAGER" ]; then
+            echo "::error::sdkmanager could not be found under $SDK_ROOT."
+            exit 1
+          fi
+
+          mkdir -p "$SDK_ROOT/licenses"
+          set +o pipefail
+          yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >/dev/null 2>&1 || true
+          set -o pipefail
+
+          "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platform-tools" "build-tools;37.0.0" || \
+            "$SDKMANAGER" --sdk_root="$SDK_ROOT" --channel=3 "platform-tools" "build-tools;37.0.0"
+
+          if ! "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platforms;android-37.0"; then
+            if ! "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platforms;android-37"; then
+              "$SDKMANAGER" --sdk_root="$SDK_ROOT" --channel=3 "platforms;android-37.0" || \
+                "$SDKMANAGER" --sdk_root="$SDK_ROOT" --channel=3 "platforms;android-37"
+            fi
+          fi
+
+          if [ -d "$SDK_ROOT/platforms/android-37.0" ] && [ ! -e "$SDK_ROOT/platforms/android-37" ]; then
+            ln -s android-37.0 "$SDK_ROOT/platforms/android-37"
+          fi
+
+          if [ ! -f "$SDK_ROOT/platforms/android-37.0/android.jar" ] && [ ! -f "$SDK_ROOT/platforms/android-37/android.jar" ]; then
+            echo "::error::Android SDK 37 platform (android.jar) is missing after SDK setup."
+            exit 1
+          fi
+
+          echo "Android SDK ready at $SDK_ROOT"
+
       - name: Create temporary debug keystore
         shell: bash
         run: |
