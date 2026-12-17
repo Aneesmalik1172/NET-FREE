@@ -1,0 +1,241 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "NET FAST user profile, automatic guest identity, and subscription state.",
+      "type": "object",
+      "properties": {
+        "authUid": {
+          "type": "string",
+          "description": "Firebase Authentication UID owning this record."
+        },
+        "userId": {
+          "type": "string",
+          "description": "Unique NET FAST user identifier (NETFAST-XXXXXXXXXXXX)."
+        },
+        "accountType": {
+          "type": "string",
+          "enum": ["GUEST", "GOOGLE_LINKED"],
+          "description": "Whether account is guest installation or Google-linked for recovery."
+        },
+        "premiumStatus": {
+          "type": "string",
+          "enum": ["FREE", "PREMIUM", "EXPIRED"],
+          "description": "Server-controlled subscription status."
+        },
+        "activePlan": {
+          "type": "string",
+          "enum": ["NONE", "1_WEEK", "2_WEEKS", "1_MONTH", "3_MONTHS", "6_MONTHS", "1_YEAR"],
+          "description": "Currently active subscription plan."
+        },
+        "subscriptionStart": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when Premium subscription began."
+        },
+        "subscriptionExpiry": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when Premium subscription expires."
+        },
+        "recoveryEmail": {
+          "type": "string",
+          "description": "Optional verified Google email used for account recovery."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp on creation (FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp on last update (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": ["authUid", "userId", "accountType", "premiumStatus", "activePlan", "createdAt", "updatedAt"]
+    },
+    "SubscriptionHistory": {
+      "title": "SubscriptionHistory",
+      "description": "Immutable subscription activation, extension, expiry, and revocation log.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "plan": { "type": "string" },
+        "action": { "type": "string", "enum": ["KEY_REDEEMED", "DIRECT_ACTIVATION", "EXTENDED", "REVOKED", "EXPIRED"] },
+        "note": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "plan", "action", "createdAt"]
+    },
+    "PremiumKey": {
+      "title": "PremiumKey",
+      "description": "Hashed one-time Premium activation key record (never stores plaintext key).",
+      "type": "object",
+      "properties": {
+        "keyHash": { "type": "string" },
+        "keyPreview": { "type": "string" },
+        "plan": { "type": "string", "enum": ["1_WEEK", "2_WEEKS", "1_MONTH", "3_MONTHS", "6_MONTHS", "1_YEAR"] },
+        "durationDays": { "type": "integer" },
+        "status": { "type": "string", "enum": ["UNUSED", "REDEEMED", "REVOKED"] },
+        "redeemedBy": { "type": "string" },
+        "redeemedByAuthUid": { "type": "string" },
+        "redeemedAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["keyHash", "keyPreview", "plan", "durationDays", "status", "createdAt"]
+    },
+    "VpnServer": {
+      "title": "VpnServer",
+      "description": "Public WireGuard server metadata (never stores private keys).",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "countryCode": { "type": "string" },
+        "city": { "type": "string" },
+        "tier": { "type": "string", "enum": ["FREE", "PREMIUM"] },
+        "serverType": { "type": "string", "enum": ["STANDARD", "GAMING_OPTIMIZED", "PUBG_LOW_LATENCY"] },
+        "enabled": { "type": "boolean" },
+        "configured": { "type": "boolean" },
+        "endpointHost": { "type": "string" },
+        "endpointPort": { "type": "integer" },
+        "wireguardPublicKey": { "type": "string" },
+        "dnsPrimary": { "type": "string" },
+        "dnsSecondary": { "type": "string" },
+        "allowedIps": { "type": "string" },
+        "healthStatus": { "type": "string", "enum": ["NOT_CONFIGURED", "ONLINE", "DEGRADED", "OFFLINE"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "countryCode", "city", "tier", "serverType", "enabled", "configured", "endpointHost", "endpointPort", "wireguardPublicKey", "dnsPrimary", "dnsSecondary", "allowedIps", "healthStatus", "createdAt", "updatedAt"]
+    },
+    "VpnServerSecret": {
+      "title": "VpnServerSecret",
+      "description": "Server-only WireGuard node credentials and peer provisioning API secret.",
+      "type": "object",
+      "properties": {
+        "serverId": { "type": "string" },
+        "managementApiUrl": { "type": "string" },
+        "managementApiToken": { "type": "string" },
+        "presharedKey": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["serverId", "updatedAt"]
+    },
+    "AppSettings": {
+      "title": "AppSettings",
+      "description": "Global NET FAST public configuration including plan prices and announcements.",
+      "type": "object",
+      "properties": {
+        "ownerName": { "type": "string" },
+        "ownerTitle": { "type": "string" },
+        "announcement": { "type": "string" },
+        "maintenanceMode": { "type": "boolean" },
+        "planPrices": { "type": "object" },
+        "cloudFunctionsBaseUrl": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerName", "ownerTitle", "maintenanceMode", "planPrices", "updatedAt"]
+    },
+    "PrivateContactConfig": {
+      "title": "PrivateContactConfig",
+      "description": "Owner-only WhatsApp and Email contact settings (isolated from ordinary users).",
+      "type": "object",
+      "properties": {
+        "ownerWhatsApp": { "type": "string" },
+        "ownerEmail": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerWhatsApp", "ownerEmail", "updatedAt"]
+    },
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Authorized admin UID registry.",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string" },
+        "role": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["email", "role", "createdAt"]
+    },
+    "AdminConfig": {
+      "title": "AdminConfig",
+      "description": "Server-only salted scrypt admin password hash and rotation state.",
+      "type": "object",
+      "properties": {
+        "passwordHash": { "type": "string" },
+        "passwordSalt": { "type": "string" },
+        "mustChangeInitialPassword": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["passwordHash", "passwordSalt", "mustChangeInitialPassword", "updatedAt"]
+    },
+    "AdminAuditLog": {
+      "title": "AdminAuditLog",
+      "description": "Immutable admin security and operations audit log.",
+      "type": "object",
+      "properties": {
+        "actorUid": { "type": "string" },
+        "action": { "type": "string" },
+        "targetId": { "type": "string" },
+        "details": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["actorUid", "action", "details", "createdAt"]
+    },
+    "AdminRateLimit": {
+      "title": "AdminRateLimit",
+      "description": "Server-only admin login rate limiting counter.",
+      "type": "object",
+      "properties": {
+        "failedAttempts": { "type": "integer" },
+        "lockedUntilMs": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["failedAttempts", "lockedUntilMs", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{authUid}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "User profile keyed by Firebase Auth UID."
+    },
+    "/users/{authUid}/history/{historyId}": {
+      "schema": { "$ref": "#/entities/SubscriptionHistory" },
+      "description": "Immutable subscription history entries for a user."
+    },
+    "/premium_keys/{keyHash}": {
+      "schema": { "$ref": "#/entities/PremiumKey" },
+      "description": "Hashed one-time activation keys (admin read-only, server write)."
+    },
+    "/vpn_servers/{serverId}": {
+      "schema": { "$ref": "#/entities/VpnServer" },
+      "description": "Public WireGuard server metadata."
+    },
+    "/vpn_server_secrets/{serverId}": {
+      "schema": { "$ref": "#/entities/VpnServerSecret" },
+      "description": "Server-only WireGuard secrets."
+    },
+    "/app_settings/{docId}": {
+      "schema": { "$ref": "#/entities/AppSettings" },
+      "description": "Application settings (config is readable by signed-in users; private_contact is admin-only)."
+    },
+    "/admins/{uid}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Admin UID authorization documents."
+    },
+    "/admin_config/{docId}": {
+      "schema": { "$ref": "#/entities/AdminConfig" },
+      "description": "Server-only admin credentials."
+    },
+    "/admin_audit_logs/{logId}": {
+      "schema": { "$ref": "#/entities/AdminAuditLog" },
+      "description": "Admin audit logs."
+    },
+    "/admin_rate_limits/{docId}": {
+      "schema": { "$ref": "#/entities/AdminRateLimit" },
+      "description": "Server-only rate limiting state."
+    }
+  }
+}

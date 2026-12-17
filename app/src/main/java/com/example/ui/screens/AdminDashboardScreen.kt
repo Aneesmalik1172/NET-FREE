@@ -1,0 +1,626 @@
+package com.example.ui.screens
+
+import android.content.Intent
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ExitToApp
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.ScrollableTabRow
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Tab
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.example.data.GeneratedKeyResult
+import com.example.model.AdminAuditLog
+import com.example.model.AppSettingsModel
+import com.example.model.DashboardStatistics
+import com.example.model.PremiumKeyRecord
+import com.example.model.SubscriptionPlan
+import com.example.model.UserProfile
+import com.example.ui.components.GlassNavyCard
+import com.example.ui.components.StatusPill
+import com.example.ui.components.TelemetryTile
+import com.example.ui.components.copyToClipboard
+import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.ui.theme.LocalNetFastColors
+import java.text.SimpleDateFormat
+import java.util.Locale
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun AdminDashboardScreen(
+    statistics: DashboardStatistics,
+    users: List<UserProfile>,
+    userSearchQuery: String,
+    keys: List<PremiumKeyRecord>,
+    lastGeneratedKey: GeneratedKeyResult?,
+    auditLogs: List<AdminAuditLog>,
+    appSettings: AppSettingsModel,
+    isBusy: Boolean,
+    adminMessage: String?,
+    onSearchUsersChange: (String) -> Unit,
+    onGenerateKey: (SubscriptionPlan) -> Unit,
+    onGenerateCustomDaysKey: (Int) -> Unit = {},
+    onActivateDirect: (String, SubscriptionPlan) -> Unit,
+    onExtendUser: (String, SubscriptionPlan) -> Unit,
+    onRevokeUser: (String) -> Unit,
+    onSaveAppSettings: (AppSettingsModel, String?, String?) -> Unit,
+    onLogout: () -> Unit,
+) {
+    val ext = LocalNetFastColors.current
+    val context = LocalContext.current
+    var selectedTab by remember { mutableIntStateOf(0) }
+    val tabs = listOf("Overview", "Users", "Keys", "Settings")
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("NET FAST Admin Panel", style = MaterialTheme.typography.headlineMedium) },
+                actions = {
+                    IconButton(onClick = onLogout) {
+                        Icon(Icons.AutoMirrored.Filled.ExitToApp, contentDescription = "Logout Admin")
+                    }
+                },
+            )
+        },
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .widthIn(max = 720.dp),
+        ) {
+            ScrollableTabRow(selectedTabIndex = selectedTab) {
+                tabs.forEachIndexed { index, title ->
+                    Tab(
+                        selected = selectedTab == index,
+                        onClick = { selectedTab = index },
+                        text = { Text(title, style = MaterialTheme.typography.labelLarge) },
+                        modifier = Modifier.testTag("admin_tab_${title.lowercase()}"),
+                    )
+                }
+            }
+
+            if (!adminMessage.isNullOrBlank()) {
+                Surface(
+                    color = ext.accentBlue.copy(alpha = 0.14f),
+                    border = BorderStroke(1.dp, ext.accentBlue),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                    shape = MaterialTheme.shapes.small,
+                ) {
+                    Text(
+                        text = adminMessage,
+                        modifier = Modifier.padding(10.dp),
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                }
+            }
+
+            when (selectedTab) {
+                0 -> AdminOverviewTab(statistics, auditLogs)
+                1 -> AdminUsersTab(
+                    users = users,
+                    searchQuery = userSearchQuery,
+                    isBusy = isBusy,
+                    onSearchChange = onSearchUsersChange,
+                    onActivateDirect = onActivateDirect,
+                    onExtendUser = onExtendUser,
+                    onRevokeUser = onRevokeUser,
+                )
+                2 -> AdminKeysTab(
+                    keys = keys,
+                    lastGeneratedKey = lastGeneratedKey,
+                    isBusy = isBusy,
+                    onGenerateKey = onGenerateKey,
+                    onGenerateCustomDaysKey = onGenerateCustomDaysKey,
+                    onCopyKey = { copyToClipboard(context, "NET FAST Key", it) },
+                    onShareKey = { raw ->
+                        val intent = Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(Intent.EXTRA_TEXT, "NET FAST Premium Activation Key: $raw")
+                        }
+                        context.startActivity(Intent.createChooser(intent, "Share Activation Key"))
+                    },
+                )
+                3 -> AdminSettingsTab(
+                    appSettings = appSettings,
+                    isBusy = isBusy,
+                    onSave = onSaveAppSettings,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AdminOverviewTab(
+    stats: DashboardStatistics,
+    auditLogs: List<AdminAuditLog>,
+) {
+    val ext = LocalNetFastColors.current
+    LazyColumn(
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        item {
+            Text("PLATFORM METRICS", style = MaterialTheme.typography.labelLarge, color = ext.accentBlue)
+        }
+        item {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TelemetryTile("TOTAL USERS", stats.totalUsers.toString(), ext.accentBlue, modifier = Modifier.weight(1f))
+                TelemetryTile("PREMIUM USERS", stats.premiumUsers.toString(), ext.success, modifier = Modifier.weight(1f))
+            }
+        }
+        item {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TelemetryTile("FREE USERS", stats.freeUsers.toString(), ext.accentCyan, modifier = Modifier.weight(1f))
+                TelemetryTile("EXPIRED", stats.expiredSubscriptions.toString(), ext.warning, modifier = Modifier.weight(1f))
+            }
+        }
+        item {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TelemetryTile("ACTIVE KEYS", stats.activeKeys.toString(), ext.accentBlue, modifier = Modifier.weight(1f))
+                TelemetryTile("REDEEMED KEYS", stats.redeemedKeys.toString(), ext.success, modifier = Modifier.weight(1f))
+            }
+        }
+        item {
+            Spacer(modifier = Modifier.height(6.dp))
+            Text("RECENT ADMIN AUDIT LOGS", style = MaterialTheme.typography.labelLarge, color = ext.accentBlue)
+        }
+        if (auditLogs.isEmpty()) {
+            item {
+                Text("No audit log entries yet.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        } else {
+            items(auditLogs) { log ->
+                Surface(
+                    shape = MaterialTheme.shapes.small,
+                    color = ext.cardBackground,
+                    border = BorderStroke(1.dp, ext.cardBorder),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(modifier = Modifier.padding(10.dp)) {
+                        Text("${log.action} • ${log.targetId}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                        Text(log.details, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AdminUsersTab(
+    users: List<UserProfile>,
+    searchQuery: String,
+    isBusy: Boolean,
+    onSearchChange: (String) -> Unit,
+    onActivateDirect: (String, SubscriptionPlan) -> Unit,
+    onExtendUser: (String, SubscriptionPlan) -> Unit,
+    onRevokeUser: (String) -> Unit,
+) {
+    val ext = LocalNetFastColors.current
+    var directUserId by remember { mutableStateOf("") }
+    var directPlan by remember { mutableStateOf(SubscriptionPlan.THREE_WEEKS) }
+
+    LazyColumn(
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        item {
+            GlassNavyCard(highlightBorder = true) {
+                Text("DIRECT PREMIUM ACTIVATION", style = MaterialTheme.typography.labelLarge, color = ext.accentBlue)
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = directUserId,
+                    onValueChange = { directUserId = it.uppercase() },
+                    label = { Text("Target User ID (NETFAST-XXXXXXXXXXXX)") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("admin_direct_user_id"),
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                PlanChipsRow(selected = directPlan, onSelect = { directPlan = it })
+                Spacer(modifier = Modifier.height(10.dp))
+                Button(
+                    onClick = { onActivateDirect(directUserId, directPlan) },
+                    enabled = !isBusy && directUserId.isNotBlank(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("admin_direct_activate_button"),
+                    colors = ButtonDefaults.buttonColors(containerColor = ext.accentBlue),
+                ) {
+                    Text("ACTIVATE PREMIUM", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+
+        item {
+            OutlinedTextField(
+                value = searchQuery,
+                onValueChange = onSearchChange,
+                label = { Text("Search by User ID") },
+                leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                singleLine = true,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("admin_user_search_input"),
+            )
+        }
+
+        items(users) { user ->
+            GlassNavyCard {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = user.userId,
+                            style = MaterialTheme.typography.titleMedium.copy(fontFamily = JetBrainsMonoFontFamily),
+                            fontWeight = FontWeight.Bold,
+                        )
+                        val exp = user.subscriptionExpiry?.toDate()?.let {
+                            SimpleDateFormat("MMM dd, yyyy", Locale.US).format(it)
+                        } ?: "None"
+                        Text("Plan: ${user.resolvedPlan.displayName} • Expiry: $exp", style = MaterialTheme.typography.bodyMedium)
+                    }
+                    StatusPill(
+                        text = if (user.isCurrentlyPremium) "PREMIUM" else user.premiumStatus,
+                        color = if (user.isCurrentlyPremium) ext.success else ext.accentBlue,
+                    )
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = { onExtendUser(user.userId, SubscriptionPlan.ONE_WEEK) }) {
+                        Text("+1 Week")
+                    }
+                    OutlinedButton(onClick = { onRevokeUser(user.userId) }) {
+                        Text("Revoke", color = ext.danger)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AdminKeysTab(
+    keys: List<PremiumKeyRecord>,
+    lastGeneratedKey: GeneratedKeyResult?,
+    isBusy: Boolean,
+    onGenerateKey: (SubscriptionPlan) -> Unit,
+    onGenerateCustomDaysKey: (Int) -> Unit,
+    onCopyKey: (String) -> Unit,
+    onShareKey: (String) -> Unit,
+) {
+    val ext = LocalNetFastColors.current
+    var selectedPlan by remember { mutableStateOf(SubscriptionPlan.THREE_WEEKS) }
+    var customDaysText by remember { mutableStateOf("2") }
+    var filterStatus by remember { mutableStateOf("ALL") }
+
+    val visibleKeys = keys.filter {
+        filterStatus == "ALL" || it.status == filterStatus
+    }
+
+    LazyColumn(
+        modifier = Modifier.testTag("admin_keys_list"),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        item {
+            GlassNavyCard(highlightBorder = true) {
+                Text("GENERATE 1-TIME PLAN KEY", style = MaterialTheme.typography.labelLarge, color = ext.accentBlue)
+                Spacer(modifier = Modifier.height(8.dp))
+                PlanChipsRow(selected = selectedPlan, onSelect = { selectedPlan = it })
+                Spacer(modifier = Modifier.height(10.dp))
+                Button(
+                    onClick = { onGenerateKey(selectedPlan) },
+                    enabled = !isBusy,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("admin_generate_key_button"),
+                    colors = ButtonDefaults.buttonColors(containerColor = ext.accentBlue),
+                ) {
+                    Text("GENERATE ${selectedPlan.displayName.uppercase()} KEY", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+
+        item {
+            GlassNavyCard(highlightBorder = true) {
+                Text("GENERATE CUSTOM DAYS 1-TIME KEY", style = MaterialTheme.typography.labelLarge, color = ext.accentCyan)
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = "Select or type any number of days (e.g., 1, 2, 5, 10, 45) for a single-use activation key.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    listOf(1, 2, 3, 5, 10).forEach { d ->
+                        FilterChip(
+                            selected = customDaysText.toIntOrNull() == d,
+                            onClick = { customDaysText = d.toString() },
+                            label = { Text("${d}d") },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = customDaysText,
+                    onValueChange = { value -> customDaysText = value.filter { it.isDigit() }.take(4) },
+                    label = { Text("Custom Days (1 - 3650)") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("admin_custom_days_input"),
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                val parsedDays = customDaysText.toIntOrNull() ?: 0
+                Button(
+                    onClick = { onGenerateCustomDaysKey(parsedDays) },
+                    enabled = !isBusy && parsedDays in 1..3650,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("admin_generate_custom_key_button"),
+                    colors = ButtonDefaults.buttonColors(containerColor = ext.accentBlue),
+                ) {
+                    val label = if (parsedDays in 1..3650) {
+                        if (parsedDays == 1) "GENERATE 1-DAY KEY" else "GENERATE $parsedDays-DAY KEY"
+                    } else {
+                        "ENTER VALID DAYS (1-3650)"
+                    }
+                    Text(label, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+
+        lastGeneratedKey?.let { generated ->
+            item {
+                GlassNavyCard(highlightBorder = true) {
+                    Text("NEW KEY (SHOWN ONCE — COPY NOW)", style = MaterialTheme.typography.labelSmall, color = ext.warning)
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = generated.rawKey,
+                        style = MaterialTheme.typography.headlineMedium.copy(fontFamily = JetBrainsMonoFontFamily),
+                        color = ext.accentBlue,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = { onCopyKey(generated.rawKey) }, modifier = Modifier.weight(1f)) {
+                            Icon(Icons.Filled.ContentCopy, contentDescription = null)
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Copy")
+                        }
+                        OutlinedButton(onClick = { onShareKey(generated.rawKey) }, modifier = Modifier.weight(1f)) {
+                            Icon(Icons.Filled.Share, contentDescription = null)
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Share")
+                        }
+                    }
+                }
+            }
+        }
+
+        item {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf("ALL", "UNUSED", "REDEEMED").forEach { st ->
+                    FilterChip(
+                        selected = filterStatus == st,
+                        onClick = { filterStatus = st },
+                        label = { Text(st) },
+                    )
+                }
+            }
+        }
+
+        items(visibleKeys) { key ->
+            Surface(
+                shape = MaterialTheme.shapes.medium,
+                color = ext.cardBackground,
+                border = BorderStroke(1.dp, ext.cardBorder),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    modifier = Modifier.padding(12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = key.keyPreview,
+                            style = MaterialTheme.typography.titleMedium.copy(fontFamily = JetBrainsMonoFontFamily),
+                        )
+                        Text(
+                            text = "${SubscriptionPlan.fromCode(key.plan).displayName} (${key.durationDays}d) • ${key.redeemedBy ?: "Unused"}",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    StatusPill(
+                        text = key.status,
+                        color = if (key.status == "UNUSED") ext.accentBlue else ext.success,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AdminSettingsTab(
+    appSettings: AppSettingsModel,
+    isBusy: Boolean,
+    onSave: (AppSettingsModel, String?, String?) -> Unit,
+) {
+    val ext = LocalNetFastColors.current
+    var ownerName by remember(appSettings) { mutableStateOf(appSettings.ownerName) }
+    var ownerTitle by remember(appSettings) { mutableStateOf(appSettings.ownerTitle) }
+    var announcement by remember(appSettings) { mutableStateOf(appSettings.announcement) }
+    var maintenanceMode by remember(appSettings) { mutableStateOf(appSettings.maintenanceMode) }
+    var newWhatsApp by remember { mutableStateOf("") }
+    var newEmail by remember { mutableStateOf("") }
+    val prices = remember(appSettings) {
+        mutableStateMapOf<String, String>().apply {
+            SubscriptionPlan.purchasablePlans.forEach { plan ->
+                put(plan.code, appSettings.priceFor(plan))
+            }
+        }
+    }
+
+    LazyColumn(
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        item {
+            GlassNavyCard {
+                Text("PLAN PRICING", style = MaterialTheme.typography.labelLarge, color = ext.accentBlue)
+                Spacer(modifier = Modifier.height(8.dp))
+                SubscriptionPlan.purchasablePlans.forEach { plan ->
+                    OutlinedTextField(
+                        value = prices[plan.code] ?: plan.defaultPrice,
+                        onValueChange = { prices[plan.code] = it },
+                        label = { Text("${plan.displayName} Price") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 4.dp),
+                    )
+                }
+            }
+        }
+
+        item {
+            GlassNavyCard {
+                Text("OWNER & ANNOUNCEMENTS", style = MaterialTheme.typography.labelLarge, color = ext.accentBlue)
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedTextField(value = ownerName, onValueChange = { ownerName = it }, label = { Text("Owner Name") }, modifier = Modifier.fillMaxWidth())
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedTextField(value = ownerTitle, onValueChange = { ownerTitle = it }, label = { Text("Owner Position") }, modifier = Modifier.fillMaxWidth())
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedTextField(value = announcement, onValueChange = { announcement = it }, label = { Text("Dashboard Announcement") }, modifier = Modifier.fillMaxWidth())
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("Maintenance Mode")
+                    Switch(checked = maintenanceMode, onCheckedChange = { maintenanceMode = it })
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = newWhatsApp,
+                    onValueChange = { newWhatsApp = it },
+                    label = { Text("Update Owner WhatsApp (optional)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = newEmail,
+                    onValueChange = { newEmail = it },
+                    label = { Text("Update Owner Email (optional)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+                Button(
+                    onClick = {
+                        onSave(
+                            appSettings.copy(
+                                ownerName = ownerName,
+                                ownerTitle = ownerTitle,
+                                announcement = announcement,
+                                maintenanceMode = maintenanceMode,
+                                planPrices = prices.toMap(),
+                            ),
+                            newWhatsApp.takeIf { it.isNotBlank() },
+                            newEmail.takeIf { it.isNotBlank() },
+                        )
+                    },
+                    enabled = !isBusy,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = ext.accentBlue),
+                ) {
+                    Text("SAVE APPLICATION SETTINGS", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlanChipsRow(
+    selected: SubscriptionPlan,
+    onSelect: (SubscriptionPlan) -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        SubscriptionPlan.purchasablePlans.chunked(3).forEach { chunk ->
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                chunk.forEach { plan ->
+                    FilterChip(
+                        selected = selected == plan,
+                        onClick = { onSelect(plan) },
+                        label = { Text(plan.displayName) },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+        }
+    }
+}

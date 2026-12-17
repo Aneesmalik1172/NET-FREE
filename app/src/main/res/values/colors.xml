@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="netfast_light_bg">#FFF8FAFF</color>
+    <color name="netfast_navy_bg">#FF060B18</color>
+    <color name="netfast_electric_blue">#FF2563EB</color>
+    <color name="netfast_cyan">#FF06B6D4</color>
+</resources>
