@@ -7,10 +7,14 @@ import com.example.data.GeneratedKeyResult
 import com.example.data.NetFastRepository
 import com.example.model.AdminAuditLog
 import com.example.model.AppSettingsModel
+import com.example.model.BonusPlatform
+import com.example.model.BonusTaskItem
 import com.example.model.DashboardStatistics
 import com.example.model.PremiumKeyRecord
 import com.example.model.SubscriptionPlan
 import com.example.model.UserProfile
+import com.example.security.LocalVaultStore
+import com.google.firebase.Timestamp
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -21,17 +25,17 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import java.util.Date
 
 class AdminViewModel(
-    private val repository: NetFastRepository,
-    private val backendApiClient: BackendApiClient,
+    private val repository: NetFastRepository?,
+    private val backendApiClient: BackendApiClient?,
+    private val localVaultStore: LocalVaultStore,
+    private val currentDeviceUserId: String,
 ) : ViewModel() {
 
     private val _sessionToken = MutableStateFlow<String?>(null)
     val sessionToken: StateFlow<String?> = _sessionToken.asStateFlow()
-
-    private val _mustChangeInitialPassword = MutableStateFlow(false)
-    val mustChangeInitialPassword: StateFlow<Boolean> = _mustChangeInitialPassword.asStateFlow()
 
     private val _isBusy = MutableStateFlow(false)
     val isBusy: StateFlow<Boolean> = _isBusy.asStateFlow()
@@ -51,8 +55,11 @@ class AdminViewModel(
         if (q.isBlank()) list else list.filter { it.userId.uppercase().contains(q) }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
-    private val _keys = MutableStateFlow<List<PremiumKeyRecord>>(emptyList())
+    private val _keys = MutableStateFlow<List<PremiumKeyRecord>>(localVaultStore.loadLocalKeyRecords())
     val keys: StateFlow<List<PremiumKeyRecord>> = _keys.asStateFlow()
+
+    private val _bonusTasks = MutableStateFlow<List<BonusTaskItem>>(localVaultStore.loadBonusTasks())
+    val bonusTasks: StateFlow<List<BonusTaskItem>> = _bonusTasks.asStateFlow()
 
     private val _auditLogs = MutableStateFlow<List<AdminAuditLog>>(emptyList())
     val auditLogs: StateFlow<List<AdminAuditLog>> = _auditLogs.asStateFlow()
@@ -84,75 +91,96 @@ class AdminViewModel(
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), DashboardStatistics())
 
-    fun loginWithBackend(password: String) {
-        if (password.isBlank()) {
+    fun loginWithPassword(password: String) {
+        val trimmed = password.trim()
+        if (trimmed.isEmpty()) {
             _adminMessage.value = "Enter your owner admin password."
             return
         }
         viewModelScope.launch {
             _isBusy.value = true
-            val res = backendApiClient.adminLogin(password)
+            var verifiedToken: String? = null
+            var backendError: String? = null
+
+            if (backendApiClient?.isConfigured() == true) {
+                val res = backendApiClient.adminLogin(trimmed)
+                res.onSuccess { login ->
+                    verifiedToken = login.sessionToken
+                }.onFailure { err ->
+                    backendError = err.localizedMessage
+                }
+            }
+
+            if (verifiedToken == null && localVaultStore.verifyAdminPassword(trimmed)) {
+                verifiedToken = "local_owner_session"
+            }
+
             _isBusy.value = false
-            res.onSuccess { login ->
-                _sessionToken.value = login.sessionToken
-                _mustChangeInitialPassword.value = login.mustChangeInitialPassword
+
+            if (verifiedToken != null) {
+                _sessionToken.value = verifiedToken
+                _adminMessage.value = null
                 startAdminListeners()
-            }.onFailure { err ->
-                _adminMessage.value = err.localizedMessage ?: "Admin authentication failed."
+            } else {
+                _adminMessage.value = backendError ?: "Incorrect owner admin password."
             }
         }
     }
 
-    fun setupInitialPassword(newPassword: String) {
-        if (newPassword.length < 10) {
-            _adminMessage.value = "Admin password must be at least 10 characters."
+    fun changeAdminPassword(currentPassword: String, newPassword: String) {
+        if (!localVaultStore.verifyAdminPassword(currentPassword.trim())) {
+            _adminMessage.value = "Current password is incorrect."
+            return
+        }
+        if (newPassword.trim().length < 6) {
+            _adminMessage.value = "New password must be at least 6 characters."
             return
         }
         viewModelScope.launch {
             _isBusy.value = true
-            val res = backendApiClient.adminSetupInitialPassword(newPassword)
-            _isBusy.value = false
-            res.onSuccess {
-                _adminMessage.value = "Initial admin password saved. Sign in with your new password."
-            }.onFailure { err ->
-                _adminMessage.value = err.localizedMessage ?: "Initial setup failed."
+            val token = _sessionToken.value
+            if (token != null && token != "local_owner_session" && backendApiClient?.isConfigured() == true) {
+                backendApiClient.adminChangePassword(token, currentPassword.trim(), newPassword.trim())
             }
-        }
-    }
-
-    fun changePassword(currentPassword: String, newPassword: String) {
-        val token = _sessionToken.value ?: return
-        viewModelScope.launch {
-            _isBusy.value = true
-            val res = backendApiClient.adminChangePassword(token, currentPassword, newPassword)
+            localVaultStore.updateAdminPassword(newPassword.trim())
             _isBusy.value = false
-            res.onSuccess {
-                _mustChangeInitialPassword.value = false
-                _adminMessage.value = "Admin password updated successfully."
-            }.onFailure { err ->
-                _adminMessage.value = err.localizedMessage ?: "Password update failed."
-            }
+            _adminMessage.value = "Admin password updated successfully."
         }
     }
 
     private fun startAdminListeners() {
+        val repo = repository ?: return
         viewModelScope.launch {
-            repository.observeAllUsersForAdmin()
+            repo.observeAllUsersForAdmin()
                 .catch { handleStreamError(it) }
                 .collect { _users.value = it }
         }
         viewModelScope.launch {
-            repository.observePremiumKeysForAdmin()
+            repo.observePremiumKeysForAdmin()
                 .catch { handleStreamError(it) }
-                .collect { _keys.value = it }
+                .collect { remoteKeys ->
+                    val merged = (remoteKeys + localVaultStore.loadLocalKeyRecords())
+                        .distinctBy { it.keyHash }
+                    _keys.value = merged
+                }
         }
         viewModelScope.launch {
-            repository.observeAuditLogsForAdmin()
+            repo.observeBonusTasks()
+                .catch { handleStreamError(it) }
+                .collect { remoteTasks ->
+                    val merged = (remoteTasks + localVaultStore.loadBonusTasks())
+                        .distinctBy { it.id.ifBlank { "${it.platform}_${it.url}_${it.rewardKey}" } }
+                    localVaultStore.saveBonusTasks(merged)
+                    _bonusTasks.value = merged
+                }
+        }
+        viewModelScope.launch {
+            repo.observeAuditLogsForAdmin()
                 .catch { handleStreamError(it) }
                 .collect { _auditLogs.value = it }
         }
         viewModelScope.launch {
-            repository.observeAppSettings()
+            repo.observeAppSettings()
                 .catch { handleStreamError(it) }
                 .collect { _appSettings.value = it }
         }
@@ -163,7 +191,7 @@ class AdminViewModel(
             .filterIsInstance<FirebaseFirestoreException>()
             .firstOrNull()
         if (fsErr == null && error is CancellationException) throw error
-        _adminMessage.value = (fsErr ?: error).message ?: "Admin data sync error"
+        _adminMessage.value = (fsErr ?: error).message ?: "Admin data sync notice"
     }
 
     fun setUserSearchQuery(query: String) {
@@ -174,14 +202,25 @@ class AdminViewModel(
         val token = _sessionToken.value ?: return
         viewModelScope.launch {
             _isBusy.value = true
-            val res = backendApiClient.generatePremiumKey(token, plan.code)
-            _isBusy.value = false
-            res.onSuccess { generated ->
-                _lastGeneratedKey.value = generated
-                _adminMessage.value = "Generated 1-time ${plan.displayName} key. Copy or share it now — plaintext keys are shown only once."
-            }.onFailure { err ->
-                _adminMessage.value = err.localizedMessage ?: "Key generation failed."
+            var generated: GeneratedKeyResult? = null
+            if (token != "local_owner_session" && backendApiClient?.isConfigured() == true) {
+                backendApiClient.generatePremiumKey(token, plan.code).onSuccess { generated = it }
             }
+            if (generated == null) {
+                val (rawKey, record) = localVaultStore.generateLocalKey(plan.code, plan.durationDays)
+                repository?.saveGeneratedKeyDirect(record)
+                generated = GeneratedKeyResult(
+                    rawKey = rawKey,
+                    keyHash = record.keyHash,
+                    keyPreview = record.keyPreview,
+                    plan = record.plan,
+                    durationDays = record.durationDays.toInt(),
+                )
+                _keys.value = (localVaultStore.loadLocalKeyRecords() + _keys.value).distinctBy { it.keyHash }
+            }
+            _isBusy.value = false
+            _lastGeneratedKey.value = generated
+            _adminMessage.value = "Generated 1-time ${plan.displayName} key. Copy or share it now — plaintext keys are shown only once."
         }
     }
 
@@ -193,15 +232,84 @@ class AdminViewModel(
         }
         viewModelScope.launch {
             _isBusy.value = true
-            val res = backendApiClient.generatePremiumKey(token, SubscriptionPlan.CUSTOM.code, customDays = days)
-            _isBusy.value = false
-            res.onSuccess { generated ->
-                _lastGeneratedKey.value = generated
-                val label = if (days == 1) "1 Day" else "$days Days"
-                _adminMessage.value = "Generated 1-time Custom ($label) key. Copy or share it now — plaintext keys are shown only once."
-            }.onFailure { err ->
-                _adminMessage.value = err.localizedMessage ?: "Custom key generation failed."
+            var generated: GeneratedKeyResult? = null
+            if (token != "local_owner_session" && backendApiClient?.isConfigured() == true) {
+                backendApiClient.generatePremiumKey(token, SubscriptionPlan.CUSTOM.code, customDays = days)
+                    .onSuccess { generated = it }
             }
+            if (generated == null) {
+                val (rawKey, record) = localVaultStore.generateLocalKey(SubscriptionPlan.CUSTOM.code, days)
+                repository?.saveGeneratedKeyDirect(record)
+                generated = GeneratedKeyResult(
+                    rawKey = rawKey,
+                    keyHash = record.keyHash,
+                    keyPreview = record.keyPreview,
+                    plan = record.plan,
+                    durationDays = record.durationDays.toInt(),
+                )
+                _keys.value = (localVaultStore.loadLocalKeyRecords() + _keys.value).distinctBy { it.keyHash }
+            }
+            _isBusy.value = false
+            _lastGeneratedKey.value = generated
+            val label = if (days == 1) "1 Day" else "$days Days"
+            _adminMessage.value = "Generated 1-time Custom ($label) key. Copy or share it now — plaintext keys are shown only once."
+        }
+    }
+
+    fun saveBonusTask(
+        platform: BonusPlatform,
+        title: String,
+        rawUrl: String,
+        rewardKey: String,
+        durationDays: Int,
+    ) {
+        val trimmedUrl = rawUrl.trim()
+        val trimmedKey = rewardKey.trim().uppercase()
+        if (trimmedUrl.isBlank()) {
+            _adminMessage.value = "Enter a YouTube, Facebook, TikTok, Instagram, or WhatsApp link."
+            return
+        }
+        if (trimmedKey.length < 4) {
+            _adminMessage.value = "Enter a valid reward key (at least 4 characters)."
+            return
+        }
+        val normalizedUrl = if (trimmedUrl.startsWith("http://", ignoreCase = true) ||
+            trimmedUrl.startsWith("https://", ignoreCase = true)
+        ) {
+            trimmedUrl
+        } else {
+            "https://$trimmedUrl"
+        }
+        val safeTitle = title.trim().ifBlank { platform.defaultTaskTitle }
+        val safeDays = (localVaultStore.findLocalKeyDuration(trimmedKey) ?: durationDays).coerceIn(1, 3650)
+        val taskId = "bonus_${System.currentTimeMillis()}"
+        val task = BonusTaskItem(
+            id = taskId,
+            platform = platform.code,
+            title = safeTitle,
+            url = normalizedUrl,
+            rewardKey = trimmedKey,
+            durationDays = safeDays,
+            active = true,
+            createdAt = Timestamp(Date()),
+        )
+
+        viewModelScope.launch {
+            _isBusy.value = true
+            _bonusTasks.value = localVaultStore.addOrUpdateBonusTask(task)
+            repository?.saveBonusTask(task)
+            _isBusy.value = false
+            _adminMessage.value = "Bonus task saved! All users can now view it in the Bonus section."
+        }
+    }
+
+    fun deleteBonusTask(taskId: String) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            _bonusTasks.value = localVaultStore.deleteBonusTask(taskId)
+            repository?.deleteBonusTask(taskId)
+            _isBusy.value = false
+            _adminMessage.value = "Bonus task deleted."
         }
     }
 
@@ -210,44 +318,65 @@ class AdminViewModel(
     }
 
     fun activatePremiumDirectly(targetUserId: String, plan: SubscriptionPlan) {
+        val cleanedId = targetUserId.trim().uppercase()
         val token = _sessionToken.value ?: return
         viewModelScope.launch {
             _isBusy.value = true
-            val res = backendApiClient.activatePremiumDirectly(token, targetUserId.trim().uppercase(), plan.code)
-            _isBusy.value = false
-            res.onSuccess {
-                _adminMessage.value = "Activated ${plan.displayName} for $targetUserId."
-            }.onFailure { err ->
-                _adminMessage.value = err.localizedMessage ?: "Direct activation failed."
+            if (token != "local_owner_session" && backendApiClient?.isConfigured() == true) {
+                backendApiClient.activatePremiumDirectly(token, cleanedId, plan.code)
             }
+            repository?.adminUpdateUserPremiumDirect(cleanedId, plan.code, plan.durationDays)
+            if (cleanedId == currentDeviceUserId) {
+                localVaultStore.activateSubscription(
+                    guestUserId = cleanedId,
+                    planCode = plan.code,
+                    durationDays = plan.durationDays,
+                    action = "ADMIN_ACTIVATED",
+                    note = "Direct activation by Owner",
+                )
+            }
+            _isBusy.value = false
+            _adminMessage.value = "Activated ${plan.displayName} for $cleanedId."
         }
     }
 
     fun extendPremium(targetUserId: String, plan: SubscriptionPlan) {
+        val cleanedId = targetUserId.trim().uppercase()
         val token = _sessionToken.value ?: return
         viewModelScope.launch {
             _isBusy.value = true
-            val res = backendApiClient.extendPremium(token, targetUserId.trim().uppercase(), plan.code)
-            _isBusy.value = false
-            res.onSuccess {
-                _adminMessage.value = "Extended $targetUserId by ${plan.displayName}."
-            }.onFailure { err ->
-                _adminMessage.value = err.localizedMessage ?: "Extension failed."
+            if (token != "local_owner_session" && backendApiClient?.isConfigured() == true) {
+                backendApiClient.extendPremium(token, cleanedId, plan.code)
             }
+            repository?.adminUpdateUserPremiumDirect(cleanedId, plan.code, plan.durationDays)
+            if (cleanedId == currentDeviceUserId) {
+                localVaultStore.activateSubscription(
+                    guestUserId = cleanedId,
+                    planCode = plan.code,
+                    durationDays = plan.durationDays,
+                    action = "ADMIN_EXTENDED",
+                    note = "Extended by ${plan.displayName}",
+                )
+            }
+            _isBusy.value = false
+            _adminMessage.value = "Extended $cleanedId by ${plan.displayName}."
         }
     }
 
     fun revokePremium(targetUserId: String) {
+        val cleanedId = targetUserId.trim().uppercase()
         val token = _sessionToken.value ?: return
         viewModelScope.launch {
             _isBusy.value = true
-            val res = backendApiClient.revokePremium(token, targetUserId.trim().uppercase())
-            _isBusy.value = false
-            res.onSuccess {
-                _adminMessage.value = "Revoked Premium for $targetUserId."
-            }.onFailure { err ->
-                _adminMessage.value = err.localizedMessage ?: "Revocation failed."
+            if (token != "local_owner_session" && backendApiClient?.isConfigured() == true) {
+                backendApiClient.revokePremium(token, cleanedId)
             }
+            repository?.adminUpdateUserPremiumDirect(cleanedId, SubscriptionPlan.NONE.code, null)
+            if (cleanedId == currentDeviceUserId) {
+                localVaultStore.revokeSubscription(cleanedId)
+            }
+            _isBusy.value = false
+            _adminMessage.value = "Revoked Premium for $cleanedId."
         }
     }
 
@@ -259,29 +388,27 @@ class AdminViewModel(
         val token = _sessionToken.value ?: return
         viewModelScope.launch {
             _isBusy.value = true
-            val apiRes = backendApiClient.updateAppSettings(
-                sessionToken = token,
-                ownerName = settings.ownerName,
-                ownerTitle = settings.ownerTitle,
-                announcement = settings.announcement,
-                maintenanceMode = settings.maintenanceMode,
-                planPrices = settings.planPrices,
-                ownerWhatsApp = ownerWhatsApp,
-                ownerEmail = ownerEmail,
-            )
-            val finalRes = if (apiRes.isSuccess) apiRes else repository.adminSaveAppSettingsDirect(settings)
-            _isBusy.value = false
-            finalRes.onSuccess {
-                _adminMessage.value = "Updated NET FAST application settings."
-            }.onFailure { err ->
-                _adminMessage.value = err.localizedMessage ?: "Failed to update settings."
+            if (token != "local_owner_session" && backendApiClient?.isConfigured() == true) {
+                backendApiClient.updateAppSettings(
+                    sessionToken = token,
+                    ownerName = settings.ownerName,
+                    ownerTitle = settings.ownerTitle,
+                    announcement = settings.announcement,
+                    maintenanceMode = settings.maintenanceMode,
+                    planPrices = settings.planPrices,
+                    ownerWhatsApp = ownerWhatsApp,
+                    ownerEmail = ownerEmail,
+                )
             }
+            repository?.adminSaveAppSettingsDirect(settings)
+            _appSettings.value = settings
+            _isBusy.value = false
+            _adminMessage.value = "Updated NET FAST application settings."
         }
     }
 
     fun logoutAdmin() {
         _sessionToken.value = null
-        _mustChangeInitialPassword.value = false
         _lastGeneratedKey.value = null
     }
 

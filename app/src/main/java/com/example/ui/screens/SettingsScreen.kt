@@ -50,7 +50,6 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -58,9 +57,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.credentials.CredentialManager
-import com.example.auth.GoogleSignInButton
-import com.example.auth.signOutUser
 import com.example.model.DnsPreset
 import com.example.model.UserProfile
 import com.example.security.UserAppPreferences
@@ -72,7 +68,6 @@ import com.example.ui.theme.LocalNetFastColors
 @Composable
 fun SettingsScreen(
     userProfile: UserProfile,
-    isSignedInWithGoogle: Boolean,
     preferences: UserAppPreferences,
     onSetDarkTheme: (Boolean) -> Unit,
     onSetLanguage: (String) -> Unit,
@@ -87,13 +82,10 @@ fun SettingsScreen(
     onNavigateToAbout: () -> Unit,
     onOpenAdminLogin: () -> Unit,
     onUserIdCopied: () -> Unit,
-    onAuthError: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val ext = LocalNetFastColors.current
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val credentialManager = remember(context) { CredentialManager.create(context) }
 
     var showDnsDialog by remember { mutableStateOf(false) }
     var showLanguageDialog by remember { mutableStateOf(false) }
@@ -131,38 +123,12 @@ fun SettingsScreen(
                 }
                 Spacer(modifier = Modifier.height(10.dp))
                 UserIdCopyCard(userId = userProfile.userId, onCopied = onUserIdCopied)
-                Spacer(modifier = Modifier.height(10.dp))
-                if (isSignedInWithGoogle) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = "Google Recovery Linked",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = ext.success,
-                        )
-                        OutlinedButton(
-                            onClick = { signOutUser(credentialManager, scope) },
-                            modifier = Modifier.testTag("sign_out_button"),
-                        ) {
-                            Text("Sign Out")
-                        }
-                    }
-                } else {
-                    Text(
-                        text = "Guest ID saved locally on this device and cannot be recovered if app data is cleared or uninstalled. Link Google for cloud backup & Premium activation.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    GoogleSignInButton(
-                        label = "Link Google Account",
-                        onAuthError = onAuthError,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = "Your unique NET FAST User ID is saved securely on this device.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         }
 
@@ -514,8 +480,8 @@ private fun SettingsActionRow(
 
 private const val PRIVACY_SUMMARY =
     "NET FAST generates a cryptographically random installation ID (NETFAST-XXXXXXXXXXXX) without using IMEI or invasive device fingerprinting. " +
-        "Network traffic payloads and browsing history are never logged. Optional Google Sign-In enables cloud subscription recovery and server-verified Premium activation."
+        "Network traffic payloads and browsing history are never logged."
 
 private const val TERMS_SUMMARY =
     "NET FAST provides genuine speed tests, DNS latency benchmarking, real-time ping/jitter/packet-loss monitoring, and foreground connection stability tracking. " +
-        "NET FAST never modifies game files or anti-cheat systems and does not guarantee specific ping values. Premium keys are single-use and verified server-side."
+        "NET FAST never modifies game files or anti-cheat systems and does not guarantee specific ping values. Premium keys are verified securely before activation."

@@ -147,6 +147,40 @@ data class DashboardStatistics(
     val redeemedKeys: Int = 0,
 )
 
+enum class BonusPlatform(
+    val code: String,
+    val displayName: String,
+    val defaultTaskTitle: String,
+) {
+    YOUTUBE("YOUTUBE", "YouTube", "Subscribe to Our YouTube Channel"),
+    FACEBOOK("FACEBOOK", "Facebook", "Follow Our Facebook Page"),
+    TIKTOK("TIKTOK", "TikTok", "Follow Our TikTok Profile"),
+    INSTAGRAM("INSTAGRAM", "Instagram", "Follow Us on Instagram"),
+    WHATSAPP("WHATSAPP", "WhatsApp", "Join Our WhatsApp Channel"),
+    OTHER("OTHER", "Other Link", "Visit Link & Claim Bonus Key");
+
+    companion object {
+        fun fromCode(code: String?): BonusPlatform =
+            entries.firstOrNull { it.code.equals(code, ignoreCase = true) } ?: YOUTUBE
+    }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class BonusTaskItem(
+    @DocumentId val id: String = "",
+    val platform: String = BonusPlatform.YOUTUBE.code,
+    val title: String = "",
+    val url: String = "",
+    val rewardKey: String = "",
+    val durationDays: Int = 3,
+    val active: Boolean = true,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null,
+) {
+    val resolvedPlatform: BonusPlatform get() = BonusPlatform.fromCode(platform)
+}
+
 enum class SupportedGame(
     val id: String,
     val title: String,

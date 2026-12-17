@@ -11,13 +11,18 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ExitToApp
+import androidx.compose.material.icons.filled.CardGiftcard
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.Button
@@ -48,10 +53,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.example.data.GeneratedKeyResult
 import com.example.model.AdminAuditLog
 import com.example.model.AppSettingsModel
+import com.example.model.BonusPlatform
+import com.example.model.BonusTaskItem
 import com.example.model.DashboardStatistics
 import com.example.model.PremiumKeyRecord
 import com.example.model.SubscriptionPlan
@@ -73,6 +81,7 @@ fun AdminDashboardScreen(
     userSearchQuery: String,
     keys: List<PremiumKeyRecord>,
     lastGeneratedKey: GeneratedKeyResult?,
+    bonusTasks: List<BonusTaskItem> = emptyList(),
     auditLogs: List<AdminAuditLog>,
     appSettings: AppSettingsModel,
     isBusy: Boolean,
@@ -80,16 +89,19 @@ fun AdminDashboardScreen(
     onSearchUsersChange: (String) -> Unit,
     onGenerateKey: (SubscriptionPlan) -> Unit,
     onGenerateCustomDaysKey: (Int) -> Unit = {},
+    onSaveBonusTask: (BonusPlatform, String, String, String, Int) -> Unit = { _, _, _, _, _ -> },
+    onDeleteBonusTask: (String) -> Unit = {},
     onActivateDirect: (String, SubscriptionPlan) -> Unit,
     onExtendUser: (String, SubscriptionPlan) -> Unit,
     onRevokeUser: (String) -> Unit,
     onSaveAppSettings: (AppSettingsModel, String?, String?) -> Unit,
+    onChangeAdminPassword: (String, String) -> Unit = { _, _ -> },
     onLogout: () -> Unit,
 ) {
     val ext = LocalNetFastColors.current
     val context = LocalContext.current
     var selectedTab by remember { mutableIntStateOf(0) }
-    val tabs = listOf("Overview", "Users", "Keys", "Settings")
+    val tabs = listOf("Overview", "Users", "Keys", "Bonus", "Settings")
 
     Scaffold(
         topBar = {
@@ -109,7 +121,10 @@ fun AdminDashboardScreen(
                 .padding(innerPadding)
                 .widthIn(max = 720.dp),
         ) {
-            ScrollableTabRow(selectedTabIndex = selectedTab) {
+            ScrollableTabRow(
+                selectedTabIndex = selectedTab,
+                edgePadding = 8.dp,
+            ) {
                 tabs.forEachIndexed { index, title ->
                     Tab(
                         selected = selectedTab == index,
@@ -163,10 +178,18 @@ fun AdminDashboardScreen(
                         context.startActivity(Intent.createChooser(intent, "Share Activation Key"))
                     },
                 )
-                3 -> AdminSettingsTab(
+                3 -> AdminBonusTab(
+                    bonusTasks = bonusTasks,
+                    lastGeneratedKey = lastGeneratedKey,
+                    isBusy = isBusy,
+                    onSaveBonusTask = onSaveBonusTask,
+                    onDeleteBonusTask = onDeleteBonusTask,
+                )
+                4 -> AdminSettingsTab(
                     appSettings = appSettings,
                     isBusy = isBusy,
                     onSave = onSaveAppSettings,
+                    onChangePassword = onChangeAdminPassword,
                 )
             }
         }
@@ -500,10 +523,211 @@ private fun AdminKeysTab(
 }
 
 @Composable
+private fun AdminBonusTab(
+    bonusTasks: List<BonusTaskItem>,
+    lastGeneratedKey: GeneratedKeyResult?,
+    isBusy: Boolean,
+    onSaveBonusTask: (BonusPlatform, String, String, String, Int) -> Unit,
+    onDeleteBonusTask: (String) -> Unit,
+) {
+    val ext = LocalNetFastColors.current
+    var selectedPlatform by remember { mutableStateOf(BonusPlatform.YOUTUBE) }
+    var taskTitle by remember { mutableStateOf(BonusPlatform.YOUTUBE.defaultTaskTitle) }
+    var taskUrl by remember { mutableStateOf("") }
+    var rewardKey by remember { mutableStateOf(lastGeneratedKey?.rawKey ?: "") }
+    var durationDaysText by remember { mutableStateOf((lastGeneratedKey?.durationDays ?: 3).toString()) }
+
+    LazyColumn(
+        modifier = Modifier.testTag("admin_bonus_list"),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        item {
+            GlassNavyCard(highlightBorder = true) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Filled.CardGiftcard, contentDescription = null, tint = ext.accentBlue, modifier = Modifier.size(20.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("SUBSCRIBERS & BONUS TASKS", style = MaterialTheme.typography.labelLarge, color = ext.accentBlue)
+                }
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = "Add your YouTube, Facebook, TikTok, Instagram, or WhatsApp link and enter a reward key below. When saved, all users will see it in the Bonus section to subscribe/follow and unlock free time-limited Premium.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    BonusPlatform.entries.chunked(3).forEach { chunk ->
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            chunk.forEach { platform ->
+                                FilterChip(
+                                    selected = selectedPlatform == platform,
+                                    onClick = {
+                                        val prevDefault = selectedPlatform.defaultTaskTitle
+                                        selectedPlatform = platform
+                                        if (taskTitle.isBlank() || taskTitle == prevDefault) {
+                                            taskTitle = platform.defaultTaskTitle
+                                        }
+                                    },
+                                    label = { Text(platform.displayName) },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("admin_bonus_platform_${platform.code}"),
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = taskTitle,
+                    onValueChange = { taskTitle = it },
+                    label = { Text("Task Title Shown to Users (English)") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("admin_bonus_title_input"),
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = taskUrl,
+                    onValueChange = { taskUrl = it },
+                    label = { Text("Channel / Page / Group Link (YouTube, FB, TikTok, IG, WA)") },
+                    leadingIcon = { Icon(Icons.Filled.Link, contentDescription = null) },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("admin_bonus_link_input"),
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = rewardKey,
+                    onValueChange = { rewardKey = it.uppercase() },
+                    label = { Text("Reward Key (NF-XXXX-XXXX-XXXX-XXXX or Bonus Key)") },
+                    leadingIcon = { Icon(Icons.Filled.Key, contentDescription = null) },
+                    singleLine = true,
+                    textStyle = MaterialTheme.typography.bodyLarge.copy(fontFamily = JetBrainsMonoFontFamily),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("admin_bonus_key_input"),
+                )
+                if (lastGeneratedKey != null) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    OutlinedButton(
+                        onClick = {
+                            rewardKey = lastGeneratedKey.rawKey
+                            durationDaysText = lastGeneratedKey.durationDays.toString()
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("Use Last Generated Key (${lastGeneratedKey.durationDays}d)")
+                    }
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = durationDaysText,
+                    onValueChange = { v -> durationDaysText = v.filter { it.isDigit() }.take(4) },
+                    label = { Text("Free Premium Duration (Days)") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("admin_bonus_days_input"),
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+                val parsedDays = durationDaysText.toIntOrNull()?.coerceIn(1, 3650) ?: 3
+                Button(
+                    onClick = {
+                        onSaveBonusTask(selectedPlatform, taskTitle, taskUrl, rewardKey, parsedDays)
+                        taskUrl = ""
+                        rewardKey = ""
+                    },
+                    enabled = !isBusy && taskUrl.isNotBlank() && rewardKey.trim().length >= 4,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("admin_bonus_save_button"),
+                    colors = ButtonDefaults.buttonColors(containerColor = ext.accentBlue),
+                ) {
+                    Text(
+                        text = if (isBusy) "SAVING..." else "SAVE & PUBLISH TO ALL USERS",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            }
+        }
+
+        item {
+            Text(
+                text = "PUBLISHED BONUS TASKS (${bonusTasks.size})",
+                style = MaterialTheme.typography.labelLarge,
+                color = ext.accentBlue,
+            )
+        }
+
+        if (bonusTasks.isEmpty()) {
+            item {
+                Text(
+                    text = "No bonus tasks published yet.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        } else {
+            items(bonusTasks, key = { it.id }) { task ->
+                Surface(
+                    shape = MaterialTheme.shapes.medium,
+                    color = ext.cardBackground,
+                    border = BorderStroke(1.dp, ext.cardBorder),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "${task.resolvedPlatform.displayName} • ${task.title}",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Text(
+                                text = task.url,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = ext.accentBlue,
+                            )
+                            Text(
+                                text = "Key: ${task.rewardKey} (${task.durationDays}d)",
+                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        IconButton(
+                            onClick = { onDeleteBonusTask(task.id) },
+                            modifier = Modifier.testTag("admin_bonus_delete_${task.id}"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Delete,
+                                contentDescription = "Delete bonus task",
+                                tint = ext.danger,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun AdminSettingsTab(
     appSettings: AppSettingsModel,
     isBusy: Boolean,
     onSave: (AppSettingsModel, String?, String?) -> Unit,
+    onChangePassword: (String, String) -> Unit,
 ) {
     val ext = LocalNetFastColors.current
     var ownerName by remember(appSettings) { mutableStateOf(appSettings.ownerName) }
@@ -512,6 +736,8 @@ private fun AdminSettingsTab(
     var maintenanceMode by remember(appSettings) { mutableStateOf(appSettings.maintenanceMode) }
     var newWhatsApp by remember { mutableStateOf("") }
     var newEmail by remember { mutableStateOf("") }
+    var currentPw by remember { mutableStateOf("") }
+    var newPw by remember { mutableStateOf("") }
     val prices = remember(appSettings) {
         mutableStateMapOf<String, String>().apply {
             SubscriptionPlan.purchasablePlans.forEach { plan ->
@@ -598,6 +824,44 @@ private fun AdminSettingsTab(
                     colors = ButtonDefaults.buttonColors(containerColor = ext.accentBlue),
                 ) {
                     Text("SAVE APPLICATION SETTINGS", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+
+        item {
+            GlassNavyCard {
+                Text("CHANGE OWNER PASSWORD", style = MaterialTheme.typography.labelLarge, color = ext.accentBlue)
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = currentPw,
+                    onValueChange = { currentPw = it },
+                    label = { Text("Current Password") },
+                    visualTransformation = PasswordVisualTransformation(),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = newPw,
+                    onValueChange = { newPw = it },
+                    label = { Text("New Password (min 6 chars)") },
+                    visualTransformation = PasswordVisualTransformation(),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                Button(
+                    onClick = {
+                        onChangePassword(currentPw, newPw)
+                        currentPw = ""
+                        newPw = ""
+                    },
+                    enabled = !isBusy && currentPw.isNotBlank() && newPw.length >= 6,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp),
+                ) {
+                    Text("UPDATE PASSWORD", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
                 }
             }
         }

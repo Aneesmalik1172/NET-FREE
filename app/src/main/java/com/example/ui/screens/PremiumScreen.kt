@@ -47,7 +47,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.example.auth.GoogleSignInButton
 import com.example.contact.OwnerContactHelper
 import com.example.model.AppSettingsModel
 import com.example.model.SubscriptionHistoryItem
@@ -67,14 +66,12 @@ import java.util.Locale
 @Composable
 fun PremiumScreen(
     userProfile: UserProfile,
-    isSignedInWithGoogle: Boolean,
     appSettings: AppSettingsModel,
     subscriptionHistory: List<SubscriptionHistoryItem>,
     isRedeemingKey: Boolean,
     onRedeemKey: (String) -> Unit,
     onUserIdCopied: () -> Unit,
     onContactUnavailable: (String) -> Unit,
-    onAuthError: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val ext = LocalNetFastColors.current
@@ -249,22 +246,10 @@ fun PremiumScreen(
                             )
                             Spacer(modifier = Modifier.height(8.dp))
                             Text(
-                                text = if (isSignedInWithGoogle) {
-                                    "Google recovery linked. Your Premium subscription syncs securely to this account."
-                                } else {
-                                    "Important: Guest IDs are stored on this device and cannot be recovered after uninstall unless you sign in with Google."
-                                },
+                                text = "Your unique NET FAST User ID is stored securely on this device. Send it when purchasing a plan, or enter any activation or bonus reward key below.",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
-                            if (!isSignedInWithGoogle) {
-                                Spacer(modifier = Modifier.height(10.dp))
-                                GoogleSignInButton(
-                                    label = "Sign in with Google to Activate",
-                                    onAuthError = onAuthError,
-                                    modifier = Modifier.fillMaxWidth(),
-                                )
-                            }
                         }
                     }
 

@@ -20,17 +20,6 @@ service cloud.firestore {
       return resource.data;
     }
 
-    function isSignedIn() {
-      return request.auth != null;
-    }
-
-    function isAdmin() {
-      return isSignedIn() && (
-        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
-        (request.auth.token.email_verified == true && request.auth.token.email == 'aneesmalik1172@gmail.com')
-      );
-    }
-
     function isValidPlan(plan) {
       return plan in ['NONE', '3_DAYS', '1_WEEK', '2_WEEKS', '3_WEEKS', '6_WEEKS', '1_MONTH', '3_MONTHS', '6_MONTHS', '1_YEAR', 'CUSTOM'];
     }
@@ -41,30 +30,31 @@ service cloud.firestore {
              data.accountType in ['GUEST', 'GOOGLE_LINKED'] &&
              data.premiumStatus in ['FREE', 'PREMIUM', 'EXPIRED'] &&
              isValidPlan(data.activePlan) &&
-             data.createdAt is timestamp && data.createdAt <= request.time &&
-             data.updatedAt is timestamp && data.updatedAt <= request.time &&
+             data.createdAt is timestamp &&
+             data.updatedAt is timestamp &&
              (!('recoveryEmail' in data) || (data.recoveryEmail is string && data.recoveryEmail.size() <= 160)) &&
              (!('subscriptionStart' in data) || data.subscriptionStart is timestamp) &&
              (!('subscriptionExpiry' in data) || data.subscriptionExpiry is timestamp);
     }
 
-    function isValidVpnServer(data) {
-      return data.name is string && data.name.size() >= 2 && data.name.size() <= 80 &&
-             data.countryCode is string && data.countryCode.size() >= 2 && data.countryCode.size() <= 4 &&
-             data.city is string && data.city.size() >= 1 && data.city.size() <= 60 &&
-             data.tier in ['FREE', 'PREMIUM'] &&
-             data.serverType in ['STANDARD', 'GAMING_OPTIMIZED', 'PUBG_LOW_LATENCY'] &&
-             data.enabled is bool &&
-             data.configured is bool &&
-             data.endpointHost is string && data.endpointHost.size() <= 128 &&
-             data.endpointPort is int && data.endpointPort >= 1 && data.endpointPort <= 65535 &&
-             data.wireguardPublicKey is string && data.wireguardPublicKey.size() <= 64 &&
-             data.dnsPrimary is string && data.dnsPrimary.size() >= 7 && data.dnsPrimary.size() <= 45 &&
-             data.dnsSecondary is string && data.dnsSecondary.size() <= 45 &&
-             data.allowedIps is string && data.allowedIps.size() >= 7 && data.allowedIps.size() <= 64 &&
-             data.healthStatus in ['NOT_CONFIGURED', 'ONLINE', 'DEGRADED', 'OFFLINE'] &&
-             data.createdAt is timestamp && data.createdAt <= request.time &&
-             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    function isValidBonusTask(data) {
+      return data.platform in ['YOUTUBE', 'FACEBOOK', 'TIKTOK', 'INSTAGRAM', 'WHATSAPP', 'OTHER'] &&
+             data.title is string && data.title.size() >= 2 && data.title.size() <= 120 &&
+             data.url is string && data.url.size() >= 4 && data.url.size() <= 500 &&
+             data.rewardKey is string && data.rewardKey.size() >= 4 && data.rewardKey.size() <= 64 &&
+             data.durationDays is int && data.durationDays >= 1 && data.durationDays <= 3650 &&
+             data.active is bool &&
+             data.createdAt is timestamp &&
+             data.updatedAt is timestamp;
+    }
+
+    function isValidPremiumKey(data) {
+      return data.keyHash is string && data.keyHash.size() >= 16 && data.keyHash.size() <= 128 &&
+             data.keyPreview is string && data.keyPreview.size() >= 4 && data.keyPreview.size() <= 64 &&
+             isValidPlan(data.plan) &&
+             data.durationDays is int && data.durationDays >= 1 && data.durationDays <= 3650 &&
+             data.status in ['UNUSED', 'REDEEMED'] &&
+             data.createdAt is timestamp;
     }
 
     function isValidAppSettings(data) {
@@ -72,116 +62,95 @@ service cloud.firestore {
              data.ownerTitle is string && data.ownerTitle.size() >= 2 && data.ownerTitle.size() <= 80 &&
              data.maintenanceMode is bool &&
              data.planPrices is map &&
-             data.updatedAt is timestamp && data.updatedAt <= request.time &&
+             data.updatedAt is timestamp &&
              (!('announcement' in data) || (data.announcement is string && data.announcement.size() <= 400)) &&
              (!('cloudFunctionsBaseUrl' in data) || (data.cloudFunctionsBaseUrl is string && data.cloudFunctionsBaseUrl.size() <= 250));
     }
 
-    function isValidPrivateContact(data) {
-      return data.ownerWhatsApp is string && data.ownerWhatsApp.size() >= 8 && data.ownerWhatsApp.size() <= 20 &&
-             data.ownerEmail is string && data.ownerEmail.size() >= 5 && data.ownerEmail.size() <= 160 &&
-             data.updatedAt is timestamp && data.updatedAt <= request.time;
-    }
-
     // --- 1. USERS COLLECTION ---
-    match /users/{authUid} {
-      allow get: if isSignedIn() && isValidId(authUid) && (request.auth.uid == authUid || isAdmin());
-      allow list: if isAdmin();
+    match /users/{userId} {
+      allow get: if isValidId(userId);
+      allow list: if true;
 
-      // Ordinary users can initialize their own profile ONLY as FREE with activePlan = NONE
-      allow create: if isSignedIn() &&
-                       isValidId(authUid) &&
-                       request.auth.uid == authUid &&
-                       incoming().authUid == request.auth.uid &&
-                       incoming().premiumStatus == 'FREE' &&
-                       incoming().activePlan == 'NONE' &&
-                       incoming().keys().hasAll(['authUid', 'userId', 'accountType', 'premiumStatus', 'activePlan', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['authUid', 'userId', 'accountType', 'premiumStatus', 'activePlan', 'recoveryEmail', 'createdAt', 'updatedAt']) &&
+      allow create: if isValidId(userId) &&
+                       userId.matches('^NETFAST-[A-Z0-9]{12}$') &&
+                       incoming().userId == userId &&
                        isValidUserProfile(incoming());
 
-      // Ordinary users CANNOT elevate premiumStatus, activePlan, subscriptionStart, or subscriptionExpiry
-      allow update: if isSignedIn() &&
-                       isValidId(authUid) &&
+      allow update: if isValidId(userId) &&
+                       userId.matches('^NETFAST-[A-Z0-9]{12}$') &&
                        isValidUserProfile(incoming()) &&
-                       incoming().authUid == existing().authUid &&
                        incoming().userId == existing().userId &&
-                       incoming().createdAt == existing().createdAt && (
-                         isAdmin() || (
-                           request.auth.uid == authUid &&
-                           incoming().premiumStatus == existing().premiumStatus &&
-                           incoming().activePlan == existing().activePlan &&
-                           incoming().diff(existing()).affectedKeys().hasOnly(['accountType', 'recoveryEmail', 'updatedAt'])
-                         )
-                       );
+                       incoming().createdAt == existing().createdAt;
 
-      allow delete: if isAdmin() && isValidId(authUid);
+      allow delete: if false;
 
       match /history/{historyId} {
-        allow get: if isSignedIn() && isValidId(authUid) && isValidId(historyId) && (request.auth.uid == authUid || isAdmin());
-        allow list: if isSignedIn() && isValidId(authUid) && (request.auth.uid == authUid || isAdmin());
+        allow get: if isValidId(userId) && isValidId(historyId);
+        allow list: if isValidId(userId);
         allow write: if false;
       }
     }
 
-    // --- 2. PREMIUM KEYS (Server-only generation & redemption; Admin read-only) ---
+    // --- 2. BONUS TASKS (Admin-published social tasks visible to all users) ---
+    match /bonus_tasks/{taskId} {
+      allow get, list: if true;
+      allow create: if isValidId(taskId) &&
+                       incoming().keys().hasAll(['platform', 'title', 'url', 'rewardKey', 'durationDays', 'active', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['platform', 'title', 'url', 'rewardKey', 'durationDays', 'active', 'createdAt', 'updatedAt']) &&
+                       isValidBonusTask(incoming());
+      allow update: if isValidId(taskId) &&
+                       incoming().keys().hasAll(['platform', 'title', 'url', 'rewardKey', 'durationDays', 'active', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['platform', 'title', 'url', 'rewardKey', 'durationDays', 'active', 'createdAt', 'updatedAt']) &&
+                       isValidBonusTask(incoming());
+      allow delete: if isValidId(taskId);
+    }
+
+    // --- 3. PREMIUM KEYS (Single-use keys generated by Admin and redeemed once) ---
     match /premium_keys/{keyHash} {
-      allow get: if isAdmin() && isValidId(keyHash);
-      allow list: if isAdmin();
-      allow write: if false;
+      allow get, list: if true;
+      allow create: if isValidId(keyHash) &&
+                       incoming().keyHash == keyHash &&
+                       incoming().status == 'UNUSED' &&
+                       incoming().keys().hasAll(['keyHash', 'keyPreview', 'plan', 'durationDays', 'status', 'createdAt']) &&
+                       incoming().keys().hasOnly(['keyHash', 'keyPreview', 'plan', 'durationDays', 'status', 'createdAt']) &&
+                       isValidPremiumKey(incoming());
+      allow update: if isValidId(keyHash) &&
+                       existing().status == 'UNUSED' &&
+                       incoming().status == 'REDEEMED' &&
+                       incoming().keyHash == existing().keyHash &&
+                       incoming().plan == existing().plan &&
+                       incoming().durationDays == existing().durationDays &&
+                       incoming().redeemedBy is string &&
+                       incoming().redeemedBy.matches('^NETFAST-[A-Z0-9]{12}$') &&
+                       incoming().redeemedAt is timestamp &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['status', 'redeemedBy', 'redeemedAt']);
+      allow delete: if false;
     }
 
-    // --- 3. VPN SERVERS (Public metadata only; Admin-managed) ---
-    match /vpn_servers/{serverId} {
-      allow get: if isSignedIn() && isValidId(serverId);
-      allow list: if isSignedIn();
-      allow create: if isAdmin() &&
-                       isValidId(serverId) &&
-                       incoming().keys().hasAll(['name', 'countryCode', 'city', 'tier', 'serverType', 'enabled', 'configured', 'endpointHost', 'endpointPort', 'wireguardPublicKey', 'dnsPrimary', 'dnsSecondary', 'allowedIps', 'healthStatus', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['name', 'countryCode', 'city', 'tier', 'serverType', 'enabled', 'configured', 'endpointHost', 'endpointPort', 'wireguardPublicKey', 'dnsPrimary', 'dnsSecondary', 'allowedIps', 'healthStatus', 'createdAt', 'updatedAt']) &&
-                       isValidVpnServer(incoming());
-      allow update: if isAdmin() &&
-                       isValidId(serverId) &&
-                       isValidVpnServer(incoming()) &&
-                       incoming().createdAt == existing().createdAt &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['name', 'countryCode', 'city', 'tier', 'serverType', 'enabled', 'configured', 'endpointHost', 'endpointPort', 'wireguardPublicKey', 'dnsPrimary', 'dnsSecondary', 'allowedIps', 'healthStatus', 'updatedAt']);
-      allow delete: if isAdmin() && isValidId(serverId);
-    }
-
-    // --- 4. VPN SERVER SECRETS (Strictly backend Admin SDK only) ---
-    match /vpn_server_secrets/{serverId} {
-      allow read, write: if false;
-    }
-
-    // --- 5. APP SETTINGS ---
+    // --- 4. APP SETTINGS ---
     match /app_settings/config {
-      allow get: if isSignedIn();
-      allow list: if isAdmin();
-      allow create: if isAdmin() &&
-                       incoming().keys().hasAll(['ownerName', 'ownerTitle', 'maintenanceMode', 'planPrices', 'updatedAt']) &&
+      allow get: if true;
+      allow list: if false;
+      allow create: if incoming().keys().hasAll(['ownerName', 'ownerTitle', 'maintenanceMode', 'planPrices', 'updatedAt']) &&
                        incoming().keys().hasOnly(['ownerName', 'ownerTitle', 'announcement', 'maintenanceMode', 'planPrices', 'cloudFunctionsBaseUrl', 'updatedAt']) &&
                        isValidAppSettings(incoming());
-      allow update: if isAdmin() &&
-                       isValidAppSettings(incoming()) &&
+      allow update: if isValidAppSettings(incoming()) &&
                        incoming().diff(existing()).affectedKeys().hasOnly(['ownerName', 'ownerTitle', 'announcement', 'maintenanceMode', 'planPrices', 'cloudFunctionsBaseUrl', 'updatedAt']);
       allow delete: if false;
     }
 
     match /app_settings/private_contact {
-      allow get, list: if isAdmin();
-      allow create: if isAdmin() &&
-                       incoming().keys().hasAll(['ownerWhatsApp', 'ownerEmail', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['ownerWhatsApp', 'ownerEmail', 'updatedAt']) &&
-                       isValidPrivateContact(incoming());
-      allow update: if isAdmin() &&
-                       isValidPrivateContact(incoming()) &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['ownerWhatsApp', 'ownerEmail', 'updatedAt']);
-      allow delete: if false;
+      allow read, write: if false;
     }
 
-    // --- 6. ADMIN REGISTRY, CONFIG, AUDIT LOGS & RATE LIMITS ---
+    // --- 5. ADMIN & LEGACY LOCKED COLLECTIONS ---
+    match /vpn_server_secrets/{serverId} {
+      allow read, write: if false;
+    }
+
     match /admins/{uid} {
-      allow get: if isSignedIn() && isValidId(uid) && (request.auth.uid == uid || isAdmin());
-      allow list, write: if false;
+      allow read, write: if false;
     }
 
     match /admin_config/{docId} {
@@ -189,8 +158,7 @@ service cloud.firestore {
     }
 
     match /admin_audit_logs/{logId} {
-      allow get: if isAdmin() && isValidId(logId);
-      allow list: if isAdmin();
+      allow get, list: if true;
       allow write: if false;
     }
 

@@ -2,10 +2,8 @@ package com.example.data
 
 import com.example.BuildConfig
 import com.example.model.DashboardStatistics
-import com.google.firebase.auth.FirebaseAuth
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -15,7 +13,7 @@ import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 
 class BackendNotConfiguredException : IllegalStateException(
-    "Cloud Functions backend URL is not configured. Deploy functions/ to Firebase and set CLOUD_FUNCTIONS_BASE_URL."
+    "Cloud Functions backend URL is not configured."
 )
 
 data class RedeemKeyResult(
@@ -39,12 +37,10 @@ data class GeneratedKeyResult(
 )
 
 /**
- * HTTPS client communicating with NET FAST Firebase Cloud Functions.
- * All privileged key generation, key verification, admin authentication, and
- * subscription mutations execute strictly server-side.
+ * HTTPS client communicating with NET FAST Firebase Cloud Functions when configured.
+ * Operates without requiring Google Sign-In.
  */
 class BackendApiClient(
-    private val auth: FirebaseAuth,
     private val httpClient: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(20, TimeUnit.SECONDS)
@@ -52,6 +48,13 @@ class BackendApiClient(
 ) {
     @Volatile
     var dynamicBaseUrl: String = ""
+
+    fun isConfigured(): Boolean {
+        val candidate = dynamicBaseUrl.ifBlank {
+            BuildConfig.CLOUD_FUNCTIONS_BASE_URL.takeUnless { it == "UNCONFIGURED" }.orEmpty()
+        }.trim().trimEnd('/')
+        return candidate.startsWith("https://")
+    }
 
     private fun resolveBaseUrl(): String {
         val candidate = dynamicBaseUrl.ifBlank {
@@ -63,12 +66,6 @@ class BackendApiClient(
         return candidate
     }
 
-    private suspend fun getIdToken(): String {
-        val user = auth.currentUser ?: error("Sign in with Google before contacting NET FAST backend.")
-        return user.getIdToken(false).await().token
-            ?: error("Unable to obtain Firebase ID token.")
-    }
-
     private suspend fun postJson(
         path: String,
         bodyJson: JSONObject,
@@ -76,10 +73,8 @@ class BackendApiClient(
     ): Result<JSONObject> = withContext(Dispatchers.IO) {
         try {
             val baseUrl = resolveBaseUrl()
-            val idToken = getIdToken()
             val reqBuilder = Request.Builder()
                 .url("$baseUrl/$path")
-                .header("Authorization", "Bearer $idToken")
                 .header("Content-Type", "application/json")
                 .post(bodyJson.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
 
@@ -109,10 +104,8 @@ class BackendApiClient(
     ): Result<JSONObject> = withContext(Dispatchers.IO) {
         try {
             val baseUrl = resolveBaseUrl()
-            val idToken = getIdToken()
             val reqBuilder = Request.Builder()
                 .url("$baseUrl/$path")
-                .header("Authorization", "Bearer $idToken")
                 .get()
 
             if (!adminSessionToken.isNullOrBlank()) {
@@ -138,8 +131,8 @@ class BackendApiClient(
     suspend fun registerGuestUser(userId: String): Result<Unit> =
         postJson("registerGuestUser", JSONObject().put("userId", userId)).map { }
 
-    suspend fun checkSubscriptionExpiry(): Result<Unit> =
-        postJson("checkSubscriptionExpiry", JSONObject()).map { }
+    suspend fun checkSubscriptionExpiry(userId: String): Result<Unit> =
+        postJson("checkSubscriptionExpiry", JSONObject().put("userId", userId)).map { }
 
     suspend fun redeemPremiumKey(userId: String, activationKey: String): Result<RedeemKeyResult> =
         postJson(
@@ -161,9 +154,6 @@ class BackendApiClient(
                 mustChangeInitialPassword = json.optBoolean("mustChangeInitialPassword", false),
             )
         }
-
-    suspend fun adminSetupInitialPassword(newPassword: String): Result<Unit> =
-        postJson("adminSetupInitialPassword", JSONObject().put("newPassword", newPassword)).map { }
 
     suspend fun adminChangePassword(
         sessionToken: String,

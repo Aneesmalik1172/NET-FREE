@@ -8,11 +8,14 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextReplacement
 import androidx.test.core.app.ApplicationProvider
 import com.example.contact.OwnerContactHelper
 import com.example.model.AppSettingsModel
+import com.example.model.BonusPlatform
+import com.example.model.BonusTaskItem
 import com.example.model.DashboardStatistics
 import com.example.model.NetworkTelemetry
 import com.example.model.NetworkTransportInfo
@@ -23,8 +26,11 @@ import com.example.model.SupportedGame
 import com.example.model.UserProfile
 import com.example.network.NetworkTelemetryEngine
 import com.example.security.IdentityManager
+import com.example.security.LocalVaultStore
 import com.example.security.UserAppPreferences
 import com.example.ui.screens.AdminDashboardScreen
+import com.example.ui.screens.AdminLoginScreen
+import com.example.ui.screens.BonusScreen
 import com.example.ui.screens.DashboardScreen
 import com.example.ui.screens.GamingScreen
 import com.example.ui.screens.PremiumScreen
@@ -128,14 +134,12 @@ class NetFastComprehensiveTest {
             NetFastTheme {
                 PremiumScreen(
                     userProfile = profile,
-                    isSignedInWithGoogle = false,
                     appSettings = AppSettingsModel(),
                     subscriptionHistory = emptyList(),
                     isRedeemingKey = false,
                     onRedeemKey = {},
                     onUserIdCopied = {},
                     onContactUnavailable = {},
-                    onAuthError = {},
                 )
             }
         }
@@ -282,7 +286,6 @@ class NetFastComprehensiveTest {
             NetFastTheme(darkTheme = false) {
                 SettingsScreen(
                     userProfile = profile,
-                    isSignedInWithGoogle = false,
                     preferences = UserAppPreferences(),
                     onSetDarkTheme = { toggledDark = it },
                     onSetLanguage = {},
@@ -297,7 +300,6 @@ class NetFastComprehensiveTest {
                     onNavigateToAbout = {},
                     onOpenAdminLogin = {},
                     onUserIdCopied = {},
-                    onAuthError = {},
                 )
             }
         }
@@ -388,5 +390,144 @@ class NetFastComprehensiveTest {
         composeRule.mainClock.advanceTimeBy(300L)
         composeRule.waitForIdle()
         assertTrue("Splash animation should complete and invoke onFinished", finished)
+    }
+
+    @Test
+    fun `local vault verifies simple admin password generates single-use key and activates bonus`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val vault = LocalVaultStore(context)
+
+        assertTrue(vault.verifyAdminPassword("aneesmalik1172"))
+        assertFalse(vault.verifyAdminPassword("wrong-password"))
+
+        val (rawKey, record) = vault.generateLocalKey(SubscriptionPlan.CUSTOM.code, 4)
+        assertTrue(rawKey.startsWith("NF-"))
+        assertEquals(4L, record.durationDays)
+
+        val userId = "NETFAST-VAULTTEST123"
+        val redeemFirst = vault.redeemLocalKey(userId, rawKey)
+        assertTrue(redeemFirst.isSuccess)
+        assertEquals(4, redeemFirst.getOrNull()?.second)
+
+        val redeemSecond = vault.redeemLocalKey(userId, rawKey)
+        assertTrue(redeemSecond.isFailure)
+
+        val updatedProfile = vault.activateSubscription(
+            guestUserId = userId,
+            planCode = SubscriptionPlan.CUSTOM.code,
+            durationDays = 4,
+            action = "KEY_REDEEMED",
+            note = "Bonus test",
+        )
+        assertTrue(updatedProfile.isCurrentlyPremium)
+    }
+
+    @Test
+    fun `admin login screen uses password only without Google sign in`() {
+        var submittedPassword: String? = null
+        composeRule.setContent {
+            NetFastTheme(darkTheme = false) {
+                AdminLoginScreen(
+                    isBusy = false,
+                    adminMessage = null,
+                    onLogin = { submittedPassword = it },
+                    onBack = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Sign in with Google", substring = true, ignoreCase = true).assertDoesNotExist()
+        composeRule.onNodeWithTag("admin_password_input").performTextReplacement("aneesmalik1172")
+        composeRule.onNodeWithTag("admin_login_button").performClick()
+        assertEquals("aneesmalik1172", submittedPassword)
+    }
+
+    @Test
+    fun `admin bonus tab saves subscriber link and key for all users`() {
+        var savedPlatform: BonusPlatform? = null
+        var savedUrl: String? = null
+        var savedKey: String? = null
+        var savedDays: Int? = null
+        composeRule.setContent {
+            NetFastTheme(darkTheme = false) {
+                AdminDashboardScreen(
+                    statistics = DashboardStatistics(),
+                    users = emptyList(),
+                    userSearchQuery = "",
+                    keys = emptyList(),
+                    lastGeneratedKey = null,
+                    bonusTasks = emptyList(),
+                    auditLogs = emptyList(),
+                    appSettings = AppSettingsModel(),
+                    isBusy = false,
+                    adminMessage = null,
+                    onSearchUsersChange = {},
+                    onGenerateKey = {},
+                    onSaveBonusTask = { platform, _, url, key, days ->
+                        savedPlatform = platform
+                        savedUrl = url
+                        savedKey = key
+                        savedDays = days
+                    },
+                    onActivateDirect = { _, _ -> },
+                    onExtendUser = { _, _ -> },
+                    onRevokeUser = {},
+                    onSaveAppSettings = { _, _, _ -> },
+                    onLogout = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("admin_tab_bonus").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("admin_bonus_list").assertIsDisplayed()
+        composeRule.onNodeWithTag("admin_bonus_link_input").performScrollTo().performTextReplacement("https://youtube.com/@netfast")
+        composeRule.onNodeWithTag("admin_bonus_key_input").performScrollTo().performTextReplacement("NF-BONUS-1111-2222-3333")
+        composeRule.onNodeWithTag("admin_bonus_days_input").performScrollTo().performTextReplacement("7")
+        composeRule.onNodeWithTag("admin_bonus_save_button").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(BonusPlatform.YOUTUBE, savedPlatform)
+        assertEquals("https://youtube.com/@netfast", savedUrl)
+        assertEquals("NF-BONUS-1111-2222-3333", savedKey)
+        assertEquals(7, savedDays)
+    }
+
+    @Test
+    fun `bonus screen displays tasks reveals key after visit and claims reward`() {
+        val sampleTask = BonusTaskItem(
+            id = "bonus_yt_1",
+            platform = BonusPlatform.YOUTUBE.code,
+            title = "Subscribe to NET FAST Official",
+            url = "https://youtube.com/@netfast",
+            rewardKey = "NF-FREE-BONUS-7777-8888",
+            durationDays = 5,
+            active = true,
+        )
+        var visitedId: String? = null
+        var claimedId: String? = null
+
+        composeRule.setContent {
+            NetFastTheme(darkTheme = false) {
+                BonusScreen(
+                    userProfile = UserProfile(userId = "NETFAST-BONUSTEST123"),
+                    bonusTasks = listOf(sampleTask),
+                    visitedTaskIds = setOf("bonus_yt_1"),
+                    claimedTaskIds = emptySet(),
+                    onVisitTask = { visitedId = it.id },
+                    onClaimTask = { claimedId = it.id },
+                    onKeyCopied = {},
+                    onLinkUnavailable = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Subscribe to NET FAST Official").assertIsDisplayed()
+        composeRule.onNodeWithText("NF-FREE-BONUS-7777-8888").assertIsDisplayed()
+        composeRule.onNodeWithTag("bonus_tasks_list")
+            .performScrollToNode(hasTestTag("bonus_claim_task_bonus_yt_1"))
+        composeRule.onNodeWithTag("bonus_claim_task_bonus_yt_1").performClick()
+        assertEquals("bonus_yt_1", claimedId)
+        assertEquals(null, visitedId)
     }
 }

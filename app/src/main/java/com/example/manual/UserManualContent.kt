@@ -72,24 +72,39 @@ object UserManualCatalog {
             ),
         ),
         ManualSection(
-            id = "premium_keys",
-            titleEn = "5. User ID, Trial Plans & Key Activation",
-            titleUr = "5۔ یوزر آئی ڈی، پریمیم پلانز اور کی ایکٹیویشن",
+            id = "bonus_tasks",
+            titleEn = "5. Free Bonus Keys (Easy Social Tasks)",
+            titleUr = "5۔ مفت بونس کیز (آسان سوشل ٹاسکس)",
             stepsEn = listOf(
-                "Your automatic NET FAST User ID (NETFAST-XXXXXXXXXXXX) is stored safely in Settings. Link a Google account in Settings so your subscription can be recovered across devices.",
+                "Open the 'Bonus' tab from the bottom navigation bar to view tasks posted by the owner (YouTube, Facebook, TikTok, Instagram, or WhatsApp).",
+                "Tap 'OPEN & COMPLETE TASK' on any card to visit the channel, page, or group and subscribe or follow.",
+                "Return to the Bonus tab to reveal your free reward key and tap 'CLAIM & UNLOCK PREMIUM' to activate your time-limited Premium access immediately.",
+            ),
+            stepsUr = listOf(
+                "نیچے نیویگیشن بار سے 'Bonus' ٹیب کھولیں تاکہ اونر کی طرف سے دیے گئے آسان ٹاسکس (YouTube، Facebook، TikTok، Instagram یا WhatsApp) دیکھ سکیں۔",
+                "کسی بھی ٹاسک پر 'OPEN & COMPLETE TASK' دبائیں اور متعلقہ چینل، پیج یا گروپ کو سبسکرائب یا فالو کریں۔",
+                "واپس Bonus ٹیب میں آئیں جہاں آپ کی مفت کی ظاہر ہو چکی ہوگی، اور محدود وقت کے لیے پریمیم ان لاک کرنے کے لیے 'CLAIM & UNLOCK PREMIUM' دبائیں۔",
+            ),
+        ),
+        ManualSection(
+            id = "premium_keys",
+            titleEn = "6. User ID, Trial Plans & Key Activation",
+            titleUr = "6۔ یوزر آئی ڈی، پریمیم پلانز اور کی ایکٹیویشن",
+            stepsEn = listOf(
+                "Your automatic NET FAST User ID (NETFAST-XXXXXXXXXXXX) is safely stored on your device and visible in Settings.",
                 "Open the 'Premium' tab to view affordable passes including the 3-Day Trial Plan (Rs 20) as well as 1 Week, 2 Weeks, 3 Weeks, 6 Weeks, and 1 Year plans.",
                 "Tap 'PURCHASE' on any plan and use the WhatsApp or Gmail logo button to send your pre-filled User ID request. Once you receive a 1-time NF-XXXX-XXXX-XXXX-XXXX key, enter it under the 'Activate Key' tab.",
             ),
             stepsUr = listOf(
-                "آپ کی خودکار یوزر آئی ڈی (NETFAST-XXXXXXXXXXXX) سیٹنگز میں محفوظ ہے۔ اپنے پریمیم ریکارڈ کو محفوظ رکھنے کے لیے سیٹنگز میں Google اکاؤنٹ لنک کریں۔",
+                "آپ کی خودکار یوزر آئی ڈی (NETFAST-XXXXXXXXXXXX) آپ کے فون میں محفوظ ہے اور سیٹنگز میں دیکھی جا سکتی ہے۔",
                 "'Premium' ٹیب میں آپ 3 دن کا ٹرائل پلان (20 روپے) یا 1 ہفتہ، 2 ہفتے، 3 ہفتے، 6 ہفتے اور 1 سال کا پلان دیکھ سکتے ہیں۔",
                 "کسی بھی پلان پر 'PURCHASE' دبائیں اور WhatsApp یا Gmail لوگو بٹن سے پیغام بھیجیں۔ کی (NF-XXXX-XXXX-XXXX-XXXX) ملنے کے بعد 'Activate Key' ٹیب میں جا کر ایکٹیویٹ کریں۔",
             ),
         ),
         ManualSection(
             id = "theme_voice",
-            titleEn = "6. White/Dark Theme & Voice Guidance",
-            titleUr = "6۔ وائٹ/ڈارک تھیم اور وائس گائیڈنس",
+            titleEn = "7. White/Dark Theme & Voice Guidance",
+            titleUr = "7۔ وائٹ/ڈارک تھیم اور وائس گائیڈنس",
             stepsEn = listOf(
                 "NET FAST uses the clean White Light theme by default. Toggle 'Dark Navy Theme' anytime in Settings or using the moon/sun icon at the top of Home.",
                 "Enable or disable 'Voice Guidance' in Settings if you want spoken audio alerts when optimization starts, completes, or finishes speed diagnostics.",
