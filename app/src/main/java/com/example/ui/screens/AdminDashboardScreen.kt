@@ -366,8 +366,13 @@ private fun AdminKeysTab(
     var customDaysText by remember { mutableStateOf("2") }
     var filterStatus by remember { mutableStateOf("ALL") }
 
-    val visibleKeys = keys.filter {
-        filterStatus == "ALL" || it.status == filterStatus
+    val visibleKeys = keys.filter { record ->
+        when (filterStatus) {
+            "1x/USER" -> record.isSharedPerUser
+            "UNUSED" -> !record.isSharedPerUser && record.status == "UNUSED"
+            "REDEEMED" -> !record.isSharedPerUser && record.status == "REDEEMED"
+            else -> true
+        }
     }
 
     LazyColumn(
@@ -375,6 +380,39 @@ private fun AdminKeysTab(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        lastGeneratedKey?.let { generated ->
+            item(key = "last_generated_key") {
+                GlassNavyCard(highlightBorder = true) {
+                    Text(
+                        text = "NEW GENERATED KEY (COPY NOW)",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = ext.warning,
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = generated.rawKey,
+                        style = MaterialTheme.typography.headlineMedium.copy(fontFamily = JetBrainsMonoFontFamily),
+                        color = ext.accentBlue,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.testTag("admin_generated_key_value"),
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = { onCopyKey(generated.rawKey) }, modifier = Modifier.weight(1f)) {
+                            Icon(Icons.Filled.ContentCopy, contentDescription = null)
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Copy")
+                        }
+                        OutlinedButton(onClick = { onShareKey(generated.rawKey) }, modifier = Modifier.weight(1f)) {
+                            Icon(Icons.Filled.Share, contentDescription = null)
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Share")
+                        }
+                    }
+                }
+            }
+        }
+
         item {
             GlassNavyCard(highlightBorder = true) {
                 Text("GENERATE 1-TIME PLAN KEY", style = MaterialTheme.typography.labelLarge, color = ext.accentBlue)
@@ -397,10 +435,10 @@ private fun AdminKeysTab(
 
         item {
             GlassNavyCard(highlightBorder = true) {
-                Text("GENERATE CUSTOM DAYS 1-TIME KEY", style = MaterialTheme.typography.labelLarge, color = ext.accentCyan)
+                Text("GENERATE SHARED KEY (1x PER USER ID)", style = MaterialTheme.typography.labelLarge, color = ext.accentCyan)
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
-                    text = "Select or type any number of days (e.g., 1, 2, 5, 10, 45) for a single-use activation key.",
+                    text = "Select or type any days (e.g., 1, 2, 3, 7). All users can use this same key once per User ID — never twice on the same ID.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -440,7 +478,7 @@ private fun AdminKeysTab(
                     colors = ButtonDefaults.buttonColors(containerColor = ext.accentBlue),
                 ) {
                     val label = if (parsedDays in 1..3650) {
-                        if (parsedDays == 1) "GENERATE 1-DAY KEY" else "GENERATE $parsedDays-DAY KEY"
+                        if (parsedDays == 1) "GENERATE SHARED 1-DAY KEY" else "GENERATE SHARED $parsedDays-DAY KEY"
                     } else {
                         "ENTER VALID DAYS (1-3650)"
                     }
@@ -449,37 +487,9 @@ private fun AdminKeysTab(
             }
         }
 
-        lastGeneratedKey?.let { generated ->
-            item {
-                GlassNavyCard(highlightBorder = true) {
-                    Text("NEW KEY (SHOWN ONCE — COPY NOW)", style = MaterialTheme.typography.labelSmall, color = ext.warning)
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = generated.rawKey,
-                        style = MaterialTheme.typography.headlineMedium.copy(fontFamily = JetBrainsMonoFontFamily),
-                        color = ext.accentBlue,
-                        fontWeight = FontWeight.Bold,
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(onClick = { onCopyKey(generated.rawKey) }, modifier = Modifier.weight(1f)) {
-                            Icon(Icons.Filled.ContentCopy, contentDescription = null)
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Copy")
-                        }
-                        OutlinedButton(onClick = { onShareKey(generated.rawKey) }, modifier = Modifier.weight(1f)) {
-                            Icon(Icons.Filled.Share, contentDescription = null)
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Share")
-                        }
-                    }
-                }
-            }
-        }
-
         item {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf("ALL", "UNUSED", "REDEEMED").forEach { st ->
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf("ALL", "1x/USER", "UNUSED", "REDEEMED").forEach { st ->
                     FilterChip(
                         selected = filterStatus == st,
                         onClick = { filterStatus = st },
@@ -489,7 +499,7 @@ private fun AdminKeysTab(
             }
         }
 
-        items(visibleKeys) { key ->
+        items(visibleKeys, key = { it.keyHash.ifBlank { it.keyPreview } }) { key ->
             Surface(
                 shape = MaterialTheme.shapes.medium,
                 color = ext.cardBackground,
@@ -506,15 +516,24 @@ private fun AdminKeysTab(
                             text = key.keyPreview,
                             style = MaterialTheme.typography.titleMedium.copy(fontFamily = JetBrainsMonoFontFamily),
                         )
+                        val usageDesc = if (key.isSharedPerUser) {
+                            "Shared 1x/User • Used by ${key.redeemedByUsers.size} users"
+                        } else {
+                            key.redeemedBy ?: "Single-use unused"
+                        }
                         Text(
-                            text = "${SubscriptionPlan.fromCode(key.plan).displayName} (${key.durationDays}d) • ${key.redeemedBy ?: "Unused"}",
+                            text = "${SubscriptionPlan.fromCode(key.plan).displayName} (${key.durationDays}d) • $usageDesc",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                     StatusPill(
-                        text = key.status,
-                        color = if (key.status == "UNUSED") ext.accentBlue else ext.success,
+                        text = if (key.isSharedPerUser) "1x/USER" else key.status,
+                        color = when {
+                            key.isSharedPerUser -> ext.accentCyan
+                            key.status == "UNUSED" -> ext.accentBlue
+                            else -> ext.success
+                        },
                     )
                 }
             }

@@ -4,6 +4,7 @@ import android.content.Context
 import com.example.model.AccountType
 import com.example.model.BonusPlatform
 import com.example.model.BonusTaskItem
+import com.example.model.KeyRedemptionMode
 import com.example.model.PremiumKeyRecord
 import com.example.model.PremiumStatus
 import com.example.model.SubscriptionHistoryItem
@@ -158,7 +159,11 @@ class LocalVaultStore(context: Context) {
         prefs.edit().putString(KEY_HISTORY_JSON, arr.toString()).apply()
     }
 
-    fun generateLocalKey(planCode: String, durationDays: Int): Pair<String, PremiumKeyRecord> {
+    fun generateLocalKey(
+        planCode: String,
+        durationDays: Int,
+        redemptionMode: String = KeyRedemptionMode.SINGLE_USE,
+    ): Pair<String, PremiumKeyRecord> {
         val rawKey = buildFormattedKey()
         val keyHash = sha256Hex(rawKey)
         val preview = "${rawKey.take(7)}-****-****-${rawKey.takeLast(4)}"
@@ -170,6 +175,8 @@ class LocalVaultStore(context: Context) {
             plan = planCode,
             durationDays = durationDays.toLong(),
             status = "UNUSED",
+            redemptionMode = redemptionMode,
+            redeemedByUsers = emptyList(),
             createdAt = Timestamp(Date(now)),
         )
         val existing = loadLocalKeysInternal().toMutableList()
@@ -196,14 +203,32 @@ class LocalVaultStore(context: Context) {
             return Result.failure(IllegalArgumentException("Key not recognized locally."))
         }
         val entry = list[idx]
+        val now = System.currentTimeMillis()
+        if (entry.record.isSharedPerUser) {
+            if (userId in entry.record.redeemedByUsers) {
+                return Result.failure(IllegalStateException("This shared key has already been used on your User ID."))
+            }
+            val updatedUsers = entry.record.redeemedByUsers + userId
+            list[idx] = entry.copy(
+                record = entry.record.copy(
+                    status = "UNUSED",
+                    redeemedBy = userId,
+                    redeemedByUsers = updatedUsers,
+                    redeemedAt = Timestamp(Date(now)),
+                )
+            )
+            saveLocalKeysInternal(list)
+            return Result.success(entry.record.plan to entry.record.durationDays.toInt().coerceAtLeast(1))
+        }
+
         if (entry.record.status == "REDEEMED") {
             return Result.failure(IllegalStateException("This activation key has already been redeemed."))
         }
-        val now = System.currentTimeMillis()
         list[idx] = entry.copy(
             record = entry.record.copy(
                 status = "REDEEMED",
                 redeemedBy = userId,
+                redeemedByUsers = listOf(userId),
                 redeemedAt = Timestamp(Date(now)),
             )
         )
@@ -230,6 +255,15 @@ class LocalVaultStore(context: Context) {
             buildList {
                 for (i in 0 until arr.length()) {
                     val o = arr.getJSONObject(i)
+                    val usersJson = o.optJSONArray("redeemedByUsers")
+                    val redeemedUsers = buildList {
+                        if (usersJson != null) {
+                            for (uIdx in 0 until usersJson.length()) {
+                                val uid = usersJson.optString(uIdx)
+                                if (uid.isNotBlank()) add(uid)
+                            }
+                        }
+                    }
                     val record = PremiumKeyRecord(
                         id = o.optString("keyHash"),
                         keyHash = o.optString("keyHash"),
@@ -237,6 +271,8 @@ class LocalVaultStore(context: Context) {
                         plan = o.optString("plan", SubscriptionPlan.THREE_DAYS.code),
                         durationDays = o.optLong("durationDays", 3L),
                         status = o.optString("status", "UNUSED"),
+                        redemptionMode = o.optString("redemptionMode", KeyRedemptionMode.SINGLE_USE),
+                        redeemedByUsers = redeemedUsers,
                         redeemedBy = o.optString("redeemedBy").takeIf { it.isNotBlank() },
                         createdAt = Timestamp(Date(o.optLong("createdAtMs", System.currentTimeMillis()))),
                     )
@@ -249,6 +285,9 @@ class LocalVaultStore(context: Context) {
     private fun saveLocalKeysInternal(items: List<LocalKeyEntry>) {
         val arr = JSONArray()
         items.take(200).forEach { item ->
+            val usersArr = JSONArray().apply {
+                item.record.redeemedByUsers.forEach { put(it) }
+            }
             arr.put(
                 JSONObject()
                     .put("rawKey", item.rawKey)
@@ -257,6 +296,8 @@ class LocalVaultStore(context: Context) {
                     .put("plan", item.record.plan)
                     .put("durationDays", item.record.durationDays)
                     .put("status", item.record.status)
+                    .put("redemptionMode", item.record.redemptionMode)
+                    .put("redeemedByUsers", usersArr)
                     .put("redeemedBy", item.record.redeemedBy ?: "")
                     .put("createdAtMs", item.record.createdAt?.toDate()?.time ?: System.currentTimeMillis())
             )

@@ -49,9 +49,7 @@ import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.LightMode
-import androidx.compose.material.icons.filled.MonitorHeart
 import androidx.compose.material.icons.filled.NetworkPing
-import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.SportsEsports
@@ -62,7 +60,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -123,7 +120,6 @@ fun DashboardScreen(
     appSettings: AppSettingsModel,
     onStartOptimization: () -> Unit,
     onStopOptimization: () -> Unit,
-    onRunOneTapBoost: () -> Unit,
     onBenchmarkDns: () -> Unit,
     onToggleGamingMode: (Boolean) -> Unit,
     onToggleDarkTheme: (Boolean) -> Unit,
@@ -326,7 +322,7 @@ fun DashboardScreen(
                             .scale(if (isMonitoring || isOptimizing) pulseScale else 1f)
                             .clip(CircleShape)
                             .clickable {
-                                if (isMonitoring) onStopOptimization() else onStartOptimization()
+                                if (isMonitoring || isOptimizing) onStopOptimization() else onStartOptimization()
                             }
                             .testTag("optimization_power_orb"),
                     ) {
@@ -437,15 +433,23 @@ fun DashboardScreen(
                             colors = ButtonDefaults.buttonColors(containerColor = ext.accentBlue),
                             shape = RoundedCornerShape(12.dp),
                         ) {
-                            Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Icon(Icons.Filled.Bolt, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("Start Optimization", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                            Text(
+                                text = when {
+                                    isOptimizing -> "Optimizing..."
+                                    isMonitoring -> "Active"
+                                    else -> "Optimize & Boost"
+                                },
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                            )
                         }
                         OutlinedButton(
                             onClick = onStopOptimization,
                             enabled = isMonitoring || isOptimizing,
                             modifier = Modifier
-                                .weight(0.75f)
+                                .weight(0.7f)
                                 .height(48.dp)
                                 .testTag("stop_optimization_button"),
                             border = BorderStroke(1.dp, statusColor.copy(alpha = 0.65f)),
@@ -472,76 +476,31 @@ fun DashboardScreen(
                             color = ext.accentCyan,
                         )
                     }
-                }
-            }
-            }
-        }
 
-        // ONE TAP BOOST Card + Genuine Before-and-After Report
-        item {
-            StaggeredCardEntrance(index = 1) {
-            GlassNavyCard(highlightBorder = telemetry.latestBoostReport != null) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "One Tap Boost",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                        )
-                        Text(
-                            text = telemetry.optimizationStepLabel
-                                ?: "Diagnose network health, benchmark DNS, clear stale sockets & verify speed",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-                Spacer(modifier = Modifier.height(10.dp))
-                FilledTonalButton(
-                    onClick = onRunOneTapBoost,
-                    enabled = !telemetry.isOptimizing,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
-                        .testTag("one_tap_boost_button"),
-                    shape = RoundedCornerShape(12.dp),
-                ) {
-                    Icon(Icons.Filled.Bolt, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = if (telemetry.isOptimizing) "Optimizing Network..." else "One Tap Boost",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Bold,
-                    )
-                }
-
-                AnimatedVisibility(visible = telemetry.isOptimizing) {
-                    Column {
-                        Spacer(modifier = Modifier.height(8.dp))
-                        LinearProgressIndicator(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(4.dp)
-                                .clip(RoundedCornerShape(50)),
-                            color = ext.accentBlue,
-                            trackColor = ext.cardBorder,
-                        )
-                    }
-                }
-
-                AnimatedVisibility(
-                    visible = telemetry.latestBoostReport != null,
-                    enter = fadeIn(tween(260)) + expandVertically(),
-                    exit = fadeOut(tween(180)) + shrinkVertically(),
-                ) {
-                    telemetry.latestBoostReport?.let { report ->
+                    AnimatedVisibility(visible = telemetry.isOptimizing) {
                         Column {
-                            Spacer(modifier = Modifier.height(10.dp))
-                            BoostReportSummaryCard(report = report)
+                            Spacer(modifier = Modifier.height(8.dp))
+                            LinearProgressIndicator(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(4.dp)
+                                    .clip(RoundedCornerShape(50)),
+                                color = ext.accentBlue,
+                                trackColor = ext.cardBorder,
+                            )
+                        }
+                    }
+
+                    AnimatedVisibility(
+                        visible = telemetry.latestBoostReport != null,
+                        enter = fadeIn(tween(260)) + expandVertically(),
+                        exit = fadeOut(tween(180)) + shrinkVertically(),
+                    ) {
+                        telemetry.latestBoostReport?.let { report ->
+                            Column {
+                                Spacer(modifier = Modifier.height(10.dp))
+                                BoostReportSummaryCard(report = report)
+                            }
                         }
                     }
                 }
@@ -693,16 +652,14 @@ fun DashboardScreen(
                             .testTag("dns_optimization_button"),
                     )
                     QuickToolShortcutCard(
-                        title = "Network Monitor",
-                        subtitle = if (isMonitoring) "Monitoring active" else "Tap to start monitor",
-                        icon = Icons.Filled.MonitorHeart,
-                        accent = if (isMonitoring) ext.success else ext.accentCyan,
-                        onClick = {
-                            if (isMonitoring) onStopOptimization() else onStartOptimization()
-                        },
+                        title = "Gaming Center",
+                        subtitle = preferences.selectedGame.title,
+                        icon = Icons.Filled.SportsEsports,
+                        accent = ext.accentIndigo,
+                        onClick = onNavigateToGaming,
                         modifier = Modifier
                             .weight(1f)
-                            .testTag("network_monitor_shortcut"),
+                            .testTag("gaming_center_shortcut"),
                     )
                 }
 

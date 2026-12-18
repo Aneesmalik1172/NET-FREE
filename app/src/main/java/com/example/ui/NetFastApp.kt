@@ -266,6 +266,31 @@ private fun NetFastNavHost(
                 }
             }
 
+            val sharedAdminViewModel: AdminViewModel = viewModel(
+                key = "shared_admin_owner",
+                factory = viewModelFactory {
+                    initializer {
+                        val app = checkNotNull(this[APPLICATION_KEY])
+                        val db = runCatching {
+                            com.google.firebase.firestore.FirebaseFirestore.getInstance(
+                                app.getString(R.string.firestore_database_id)
+                            )
+                        }.getOrNull()
+                        val api = BackendApiClient().apply {
+                            if (appSettings.cloudFunctionsBaseUrl.isNotBlank()) {
+                                dynamicBaseUrl = appSettings.cloudFunctionsBaseUrl
+                            }
+                        }
+                        AdminViewModel(
+                            repository = db?.let { NetFastRepository(it) },
+                            backendApiClient = api,
+                            localVaultStore = LocalVaultStore(app),
+                            currentDeviceUserId = mainViewModel.guestUserId,
+                        )
+                    }
+                },
+            )
+
             Box(
                 modifier = Modifier.fillMaxSize(),
                 contentAlignment = Alignment.TopCenter,
@@ -283,7 +308,6 @@ private fun NetFastNavHost(
                             appSettings = appSettings,
                             onStartOptimization = { triggerStartOptimization() },
                             onStopOptimization = { mainViewModel.stopOptimizationSession(context) },
-                            onRunOneTapBoost = { mainViewModel.runOneTapBoost(context) },
                             onBenchmarkDns = mainViewModel::runDnsBenchmarkOnly,
                             onToggleGamingMode = mainViewModel::setGamingMode,
                             onToggleDarkTheme = mainViewModel::setDarkTheme,
@@ -361,7 +385,13 @@ private fun NetFastNavHost(
                             onSetCustomDns = mainViewModel::setCustomDns,
                             onNavigateToUserManual = { navController.navigate(ROUTE_USER_MANUAL) },
                             onNavigateToAbout = { navController.navigate(ROUTE_ABOUT) },
-                            onOpenAdminLogin = { navController.navigate(ROUTE_ADMIN_LOGIN) },
+                            onOpenAdminLogin = {
+                                if (sharedAdminViewModel.sessionToken.value != null) {
+                                    navController.navigate(ROUTE_ADMIN_DASHBOARD)
+                                } else {
+                                    navController.navigate(ROUTE_ADMIN_LOGIN)
+                                }
+                            },
                             onUserIdCopied = {
                                 scope.launch { snackbarHostState.showSnackbar("User ID copied to clipboard") }
                             },
@@ -388,33 +418,9 @@ private fun NetFastNavHost(
                     }
 
                     composable(ROUTE_ADMIN_LOGIN) {
-                        val adminViewModel: AdminViewModel = viewModel(
-                            key = "admin_owner",
-                            factory = viewModelFactory {
-                                initializer {
-                                    val app = checkNotNull(this[APPLICATION_KEY])
-                                    val db = runCatching {
-                                        com.google.firebase.firestore.FirebaseFirestore.getInstance(
-                                            app.getString(R.string.firestore_database_id)
-                                        )
-                                    }.getOrNull()
-                                    val api = BackendApiClient().apply {
-                                        if (appSettings.cloudFunctionsBaseUrl.isNotBlank()) {
-                                            dynamicBaseUrl = appSettings.cloudFunctionsBaseUrl
-                                        }
-                                    }
-                                    AdminViewModel(
-                                        repository = db?.let { NetFastRepository(it) },
-                                        backendApiClient = api,
-                                        localVaultStore = LocalVaultStore(app),
-                                        currentDeviceUserId = mainViewModel.guestUserId,
-                                    )
-                                }
-                            },
-                        )
-                        val sessionToken by adminViewModel.sessionToken.collectAsStateWithLifecycle()
-                        val isBusy by adminViewModel.isBusy.collectAsStateWithLifecycle()
-                        val adminMsg by adminViewModel.adminMessage.collectAsStateWithLifecycle()
+                        val sessionToken by sharedAdminViewModel.sessionToken.collectAsStateWithLifecycle()
+                        val isBusy by sharedAdminViewModel.isBusy.collectAsStateWithLifecycle()
+                        val adminMsg by sharedAdminViewModel.adminMessage.collectAsStateWithLifecycle()
 
                         LaunchedEffect(sessionToken) {
                             if (sessionToken != null) {
@@ -427,50 +433,26 @@ private fun NetFastNavHost(
                         AdminLoginScreen(
                             isBusy = isBusy,
                             adminMessage = adminMsg,
-                            onLogin = adminViewModel::loginWithPassword,
+                            onLogin = sharedAdminViewModel::loginWithPassword,
                             onBack = { navController.popBackStack() },
                         )
                     }
 
                     composable(ROUTE_ADMIN_DASHBOARD) {
-                        val adminViewModel: AdminViewModel = viewModel(
-                            key = "admin_owner",
-                            factory = viewModelFactory {
-                                initializer {
-                                    val app = checkNotNull(this[APPLICATION_KEY])
-                                    val db = runCatching {
-                                        com.google.firebase.firestore.FirebaseFirestore.getInstance(
-                                            app.getString(R.string.firestore_database_id)
-                                        )
-                                    }.getOrNull()
-                                    val api = BackendApiClient().apply {
-                                        if (appSettings.cloudFunctionsBaseUrl.isNotBlank()) {
-                                            dynamicBaseUrl = appSettings.cloudFunctionsBaseUrl
-                                        }
-                                    }
-                                    AdminViewModel(
-                                        repository = db?.let { NetFastRepository(it) },
-                                        backendApiClient = api,
-                                        localVaultStore = LocalVaultStore(app),
-                                        currentDeviceUserId = mainViewModel.guestUserId,
-                                    )
-                                }
-                            },
-                        )
-                        val stats by adminViewModel.statistics.collectAsStateWithLifecycle()
-                        val users by adminViewModel.filteredUsers.collectAsStateWithLifecycle()
-                        val query by adminViewModel.userSearchQuery.collectAsStateWithLifecycle()
-                        val keys by adminViewModel.keys.collectAsStateWithLifecycle()
-                        val lastKey by adminViewModel.lastGeneratedKey.collectAsStateWithLifecycle()
-                        val adminBonusTasks by adminViewModel.bonusTasks.collectAsStateWithLifecycle()
-                        val logs by adminViewModel.auditLogs.collectAsStateWithLifecycle()
-                        val adminSettings by adminViewModel.appSettings.collectAsStateWithLifecycle()
-                        val isBusy by adminViewModel.isBusy.collectAsStateWithLifecycle()
-                        val adminMsg by adminViewModel.adminMessage.collectAsStateWithLifecycle()
+                        val stats by sharedAdminViewModel.statistics.collectAsStateWithLifecycle()
+                        val users by sharedAdminViewModel.filteredUsers.collectAsStateWithLifecycle()
+                        val query by sharedAdminViewModel.userSearchQuery.collectAsStateWithLifecycle()
+                        val keys by sharedAdminViewModel.keys.collectAsStateWithLifecycle()
+                        val lastKey by sharedAdminViewModel.lastGeneratedKey.collectAsStateWithLifecycle()
+                        val adminBonusTasks by sharedAdminViewModel.bonusTasks.collectAsStateWithLifecycle()
+                        val logs by sharedAdminViewModel.auditLogs.collectAsStateWithLifecycle()
+                        val adminSettings by sharedAdminViewModel.appSettings.collectAsStateWithLifecycle()
+                        val isBusy by sharedAdminViewModel.isBusy.collectAsStateWithLifecycle()
+                        val adminMsg by sharedAdminViewModel.adminMessage.collectAsStateWithLifecycle()
 
                         DisposableEffect(Unit) {
                             onDispose {
-                                adminViewModel.clearMessage()
+                                sharedAdminViewModel.clearMessage()
                                 mainViewModel.refreshLocalState()
                             }
                         }
@@ -486,18 +468,18 @@ private fun NetFastNavHost(
                             appSettings = adminSettings,
                             isBusy = isBusy,
                             adminMessage = adminMsg,
-                            onSearchUsersChange = adminViewModel::setUserSearchQuery,
-                            onGenerateKey = adminViewModel::generateKey,
-                            onGenerateCustomDaysKey = adminViewModel::generateCustomDaysKey,
-                            onSaveBonusTask = adminViewModel::saveBonusTask,
-                            onDeleteBonusTask = adminViewModel::deleteBonusTask,
-                            onActivateDirect = adminViewModel::activatePremiumDirectly,
-                            onExtendUser = adminViewModel::extendPremium,
-                            onRevokeUser = adminViewModel::revokePremium,
-                            onSaveAppSettings = adminViewModel::saveAppSettings,
-                            onChangeAdminPassword = adminViewModel::changeAdminPassword,
+                            onSearchUsersChange = sharedAdminViewModel::setUserSearchQuery,
+                            onGenerateKey = sharedAdminViewModel::generateKey,
+                            onGenerateCustomDaysKey = sharedAdminViewModel::generateCustomDaysKey,
+                            onSaveBonusTask = sharedAdminViewModel::saveBonusTask,
+                            onDeleteBonusTask = sharedAdminViewModel::deleteBonusTask,
+                            onActivateDirect = sharedAdminViewModel::activatePremiumDirectly,
+                            onExtendUser = sharedAdminViewModel::extendPremium,
+                            onRevokeUser = sharedAdminViewModel::revokePremium,
+                            onSaveAppSettings = sharedAdminViewModel::saveAppSettings,
+                            onChangeAdminPassword = sharedAdminViewModel::changeAdminPassword,
                             onLogout = {
-                                adminViewModel.logoutAdmin()
+                                sharedAdminViewModel.logoutAdmin()
                                 mainViewModel.refreshLocalState()
                                 navController.popBackStack()
                             },

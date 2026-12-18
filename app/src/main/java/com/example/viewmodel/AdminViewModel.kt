@@ -10,6 +10,7 @@ import com.example.model.AppSettingsModel
 import com.example.model.BonusPlatform
 import com.example.model.BonusTaskItem
 import com.example.model.DashboardStatistics
+import com.example.model.KeyRedemptionMode
 import com.example.model.PremiumKeyRecord
 import com.example.model.SubscriptionPlan
 import com.example.model.UserProfile
@@ -25,6 +26,7 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.Date
 
 class AdminViewModel(
@@ -86,8 +88,8 @@ class AdminViewModel(
             freeUsers = free,
             premiumUsers = premium,
             expiredSubscriptions = expired,
-            activeKeys = keys.count { it.status == "UNUSED" },
-            redeemedKeys = keys.count { it.status == "REDEEMED" },
+            activeKeys = keys.count { it.status == "UNUSED" || it.isSharedPerUser },
+            redeemedKeys = keys.count { it.status == "REDEEMED" && !it.isSharedPerUser },
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), DashboardStatistics())
 
@@ -199,16 +201,22 @@ class AdminViewModel(
     }
 
     fun generateKey(plan: SubscriptionPlan) {
-        val token = _sessionToken.value ?: return
+        val token = _sessionToken.value ?: "local_owner_session"
         viewModelScope.launch {
             _isBusy.value = true
             var generated: GeneratedKeyResult? = null
             if (token != "local_owner_session" && backendApiClient?.isConfigured() == true) {
-                backendApiClient.generatePremiumKey(token, plan.code).onSuccess { generated = it }
+                withTimeoutOrNull(4500L) {
+                    backendApiClient.generatePremiumKey(token, plan.code).onSuccess { generated = it }
+                }
             }
+            var cloudSyncNote = ""
             if (generated == null) {
-                val (rawKey, record) = localVaultStore.generateLocalKey(plan.code, plan.durationDays)
-                repository?.saveGeneratedKeyDirect(record)
+                val (rawKey, record) = localVaultStore.generateLocalKey(
+                    planCode = plan.code,
+                    durationDays = plan.durationDays,
+                    redemptionMode = KeyRedemptionMode.SINGLE_USE,
+                )
                 generated = GeneratedKeyResult(
                     rawKey = rawKey,
                     keyHash = record.keyHash,
@@ -216,16 +224,24 @@ class AdminViewModel(
                     plan = record.plan,
                     durationDays = record.durationDays.toInt(),
                 )
-                _keys.value = (localVaultStore.loadLocalKeyRecords() + _keys.value).distinctBy { it.keyHash }
+                _keys.value = (listOf(record) + _keys.value).distinctBy { it.keyHash }
+                _lastGeneratedKey.value = generated
+                val syncResult = withTimeoutOrNull(4500L) {
+                    repository?.saveGeneratedKeyDirect(record)
+                }
+                if (syncResult?.isFailure == true) {
+                    cloudSyncNote = " (Saved locally; cloud sync pending)"
+                }
+            } else {
+                _lastGeneratedKey.value = generated
             }
             _isBusy.value = false
-            _lastGeneratedKey.value = generated
-            _adminMessage.value = "Generated 1-time ${plan.displayName} key. Copy or share it now — plaintext keys are shown only once."
+            _adminMessage.value = "Generated 1-time ${plan.displayName} key$cloudSyncNote. Copy or share it now."
         }
     }
 
     fun generateCustomDaysKey(days: Int) {
-        val token = _sessionToken.value ?: return
+        val token = _sessionToken.value ?: "local_owner_session"
         if (days !in 1..3650) {
             _adminMessage.value = "Enter custom days between 1 and 3650."
             return
@@ -234,12 +250,18 @@ class AdminViewModel(
             _isBusy.value = true
             var generated: GeneratedKeyResult? = null
             if (token != "local_owner_session" && backendApiClient?.isConfigured() == true) {
-                backendApiClient.generatePremiumKey(token, SubscriptionPlan.CUSTOM.code, customDays = days)
-                    .onSuccess { generated = it }
+                withTimeoutOrNull(4500L) {
+                    backendApiClient.generatePremiumKey(token, SubscriptionPlan.CUSTOM.code, customDays = days)
+                        .onSuccess { generated = it }
+                }
             }
+            var cloudSyncNote = ""
             if (generated == null) {
-                val (rawKey, record) = localVaultStore.generateLocalKey(SubscriptionPlan.CUSTOM.code, days)
-                repository?.saveGeneratedKeyDirect(record)
+                val (rawKey, record) = localVaultStore.generateLocalKey(
+                    planCode = SubscriptionPlan.CUSTOM.code,
+                    durationDays = days,
+                    redemptionMode = KeyRedemptionMode.ONCE_PER_USER,
+                )
                 generated = GeneratedKeyResult(
                     rawKey = rawKey,
                     keyHash = record.keyHash,
@@ -247,12 +269,20 @@ class AdminViewModel(
                     plan = record.plan,
                     durationDays = record.durationDays.toInt(),
                 )
-                _keys.value = (localVaultStore.loadLocalKeyRecords() + _keys.value).distinctBy { it.keyHash }
+                _keys.value = (listOf(record) + _keys.value).distinctBy { it.keyHash }
+                _lastGeneratedKey.value = generated
+                val syncResult = withTimeoutOrNull(4500L) {
+                    repository?.saveGeneratedKeyDirect(record)
+                }
+                if (syncResult?.isFailure == true) {
+                    cloudSyncNote = " (Saved locally; cloud sync pending)"
+                }
+            } else {
+                _lastGeneratedKey.value = generated
             }
             _isBusy.value = false
-            _lastGeneratedKey.value = generated
             val label = if (days == 1) "1 Day" else "$days Days"
-            _adminMessage.value = "Generated 1-time Custom ($label) key. Copy or share it now — plaintext keys are shown only once."
+            _adminMessage.value = "Generated Shared ($label) key$cloudSyncNote — every User ID can redeem this key 1 time."
         }
     }
 
@@ -319,13 +349,13 @@ class AdminViewModel(
 
     fun activatePremiumDirectly(targetUserId: String, plan: SubscriptionPlan) {
         val cleanedId = targetUserId.trim().uppercase()
-        val token = _sessionToken.value ?: return
+        val token = _sessionToken.value ?: "local_owner_session"
         viewModelScope.launch {
             _isBusy.value = true
             if (token != "local_owner_session" && backendApiClient?.isConfigured() == true) {
-                backendApiClient.activatePremiumDirectly(token, cleanedId, plan.code)
+                withTimeoutOrNull(4500L) { backendApiClient.activatePremiumDirectly(token, cleanedId, plan.code) }
             }
-            repository?.adminUpdateUserPremiumDirect(cleanedId, plan.code, plan.durationDays)
+            withTimeoutOrNull(4500L) { repository?.adminUpdateUserPremiumDirect(cleanedId, plan.code, plan.durationDays) }
             if (cleanedId == currentDeviceUserId) {
                 localVaultStore.activateSubscription(
                     guestUserId = cleanedId,
@@ -342,13 +372,13 @@ class AdminViewModel(
 
     fun extendPremium(targetUserId: String, plan: SubscriptionPlan) {
         val cleanedId = targetUserId.trim().uppercase()
-        val token = _sessionToken.value ?: return
+        val token = _sessionToken.value ?: "local_owner_session"
         viewModelScope.launch {
             _isBusy.value = true
             if (token != "local_owner_session" && backendApiClient?.isConfigured() == true) {
-                backendApiClient.extendPremium(token, cleanedId, plan.code)
+                withTimeoutOrNull(4500L) { backendApiClient.extendPremium(token, cleanedId, plan.code) }
             }
-            repository?.adminUpdateUserPremiumDirect(cleanedId, plan.code, plan.durationDays)
+            withTimeoutOrNull(4500L) { repository?.adminUpdateUserPremiumDirect(cleanedId, plan.code, plan.durationDays) }
             if (cleanedId == currentDeviceUserId) {
                 localVaultStore.activateSubscription(
                     guestUserId = cleanedId,
@@ -365,13 +395,13 @@ class AdminViewModel(
 
     fun revokePremium(targetUserId: String) {
         val cleanedId = targetUserId.trim().uppercase()
-        val token = _sessionToken.value ?: return
+        val token = _sessionToken.value ?: "local_owner_session"
         viewModelScope.launch {
             _isBusy.value = true
             if (token != "local_owner_session" && backendApiClient?.isConfigured() == true) {
-                backendApiClient.revokePremium(token, cleanedId)
+                withTimeoutOrNull(4500L) { backendApiClient.revokePremium(token, cleanedId) }
             }
-            repository?.adminUpdateUserPremiumDirect(cleanedId, SubscriptionPlan.NONE.code, null)
+            withTimeoutOrNull(4500L) { repository?.adminUpdateUserPremiumDirect(cleanedId, SubscriptionPlan.NONE.code, null) }
             if (cleanedId == currentDeviceUserId) {
                 localVaultStore.revokeSubscription(cleanedId)
             }
@@ -385,22 +415,24 @@ class AdminViewModel(
         ownerWhatsApp: String? = null,
         ownerEmail: String? = null,
     ) {
-        val token = _sessionToken.value ?: return
+        val token = _sessionToken.value ?: "local_owner_session"
         viewModelScope.launch {
             _isBusy.value = true
             if (token != "local_owner_session" && backendApiClient?.isConfigured() == true) {
-                backendApiClient.updateAppSettings(
-                    sessionToken = token,
-                    ownerName = settings.ownerName,
-                    ownerTitle = settings.ownerTitle,
-                    announcement = settings.announcement,
-                    maintenanceMode = settings.maintenanceMode,
-                    planPrices = settings.planPrices,
-                    ownerWhatsApp = ownerWhatsApp,
-                    ownerEmail = ownerEmail,
-                )
+                withTimeoutOrNull(4500L) {
+                    backendApiClient.updateAppSettings(
+                        sessionToken = token,
+                        ownerName = settings.ownerName,
+                        ownerTitle = settings.ownerTitle,
+                        announcement = settings.announcement,
+                        maintenanceMode = settings.maintenanceMode,
+                        planPrices = settings.planPrices,
+                        ownerWhatsApp = ownerWhatsApp,
+                        ownerEmail = ownerEmail,
+                    )
+                }
             }
-            repository?.adminSaveAppSettingsDirect(settings)
+            withTimeoutOrNull(4500L) { repository?.adminSaveAppSettingsDirect(settings) }
             _appSettings.value = settings
             _isBusy.value = false
             _adminMessage.value = "Updated NET FAST application settings."

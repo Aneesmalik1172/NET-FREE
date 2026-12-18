@@ -17,6 +17,7 @@ import com.example.model.AppSettingsModel
 import com.example.model.BonusPlatform
 import com.example.model.BonusTaskItem
 import com.example.model.DashboardStatistics
+import com.example.model.KeyRedemptionMode
 import com.example.model.NetworkTelemetry
 import com.example.model.NetworkTransportInfo
 import com.example.model.OptimizationSessionState
@@ -38,7 +39,10 @@ import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.StartupSplashScreen
 import com.example.ui.screens.UserManualScreen
 import com.example.ui.theme.NetFastTheme
+import com.example.viewmodel.AdminViewModel
 import com.google.firebase.Timestamp
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -215,7 +219,6 @@ class NetFastComprehensiveTest {
                     appSettings = AppSettingsModel(),
                     onStartOptimization = {},
                     onStopOptimization = {},
-                    onRunOneTapBoost = {},
                     onBenchmarkDns = {},
                     onToggleGamingMode = {},
                     onToggleDarkTheme = {},
@@ -232,12 +235,11 @@ class NetFastComprehensiveTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("optimization_power_orb").assertIsDisplayed()
         composeRule.onNodeWithTag("start_optimization_button").assertIsDisplayed()
+        composeRule.onNodeWithText("Optimize & Boost").assertIsDisplayed()
         composeRule.onNodeWithTag("stop_optimization_button").assertIsDisplayed()
         composeRule.onNodeWithTag("dashboard_theme_toggle").assertIsDisplayed()
         composeRule.onNodeWithTag("dashboard_voice_toggle").assertIsDisplayed()
-        composeRule.onNodeWithTag("dashboard_list")
-            .performScrollToNode(hasTestTag("one_tap_boost_button"))
-        composeRule.onNodeWithTag("one_tap_boost_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("one_tap_boost_button").assertDoesNotExist()
         composeRule.onNodeWithTag("user_id_text").assertDoesNotExist()
         composeRule.onNodeWithText("VPN", substring = true, ignoreCase = true).assertDoesNotExist()
     }
@@ -529,5 +531,66 @@ class NetFastComprehensiveTest {
         composeRule.onNodeWithTag("bonus_claim_task_bonus_yt_1").performClick()
         assertEquals("bonus_yt_1", claimedId)
         assertEquals(null, visitedId)
+    }
+
+    @Test
+    fun `shared custom key allows each user id to redeem once and blocks repeat redemption on same id`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val vault = LocalVaultStore(context)
+
+        val (sharedKey, record) = vault.generateLocalKey(
+            planCode = SubscriptionPlan.CUSTOM.code,
+            durationDays = 5,
+            redemptionMode = KeyRedemptionMode.ONCE_PER_USER,
+        )
+        assertTrue(record.isSharedPerUser)
+
+        val userA = "NETFAST-USERA1111111"
+        val userB = "NETFAST-USERB2222222"
+
+        val userAFirst = vault.redeemLocalKey(userA, sharedKey)
+        assertTrue("User A first redemption must succeed", userAFirst.isSuccess)
+        assertEquals(5, userAFirst.getOrNull()?.second)
+
+        val userASecond = vault.redeemLocalKey(userA, sharedKey)
+        assertTrue("User A second redemption must fail", userASecond.isFailure)
+
+        val userBFirst = vault.redeemLocalKey(userB, sharedKey)
+        assertTrue("User B should also be able to use the same shared key once", userBFirst.isSuccess)
+        assertEquals(5, userBFirst.getOrNull()?.second)
+
+        val userBSecond = vault.redeemLocalKey(userB, sharedKey)
+        assertTrue("User B second redemption must fail", userBSecond.isFailure)
+    }
+
+    @Test
+    fun `admin viewmodel generates both plan and shared custom keys reliably`() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val vault = LocalVaultStore(context)
+        val vm = AdminViewModel(
+            repository = null,
+            backendApiClient = null,
+            localVaultStore = vault,
+            currentDeviceUserId = "NETFAST-ADMINCHECK01",
+        )
+
+        vm.generateKey(SubscriptionPlan.THREE_DAYS)
+        repeat(20) {
+            if (vm.lastGeneratedKey.value != null && !vm.isBusy.value) return@repeat
+            delay(25L)
+        }
+        val planResult = vm.lastGeneratedKey.value
+        assertTrue("Plan key should be generated cleanly", planResult != null && planResult.rawKey.startsWith("NF-"))
+        assertEquals(3, planResult?.durationDays)
+
+        vm.generateCustomDaysKey(7)
+        repeat(20) {
+            if (vm.lastGeneratedKey.value?.durationDays == 7 && !vm.isBusy.value) return@repeat
+            delay(25L)
+        }
+        val sharedResult = vm.lastGeneratedKey.value
+        assertTrue("Shared key should be generated cleanly", sharedResult != null && sharedResult.rawKey.startsWith("NF-"))
+        assertEquals(7, sharedResult?.durationDays)
+        assertTrue(vm.keys.value.any { it.keyHash == sharedResult?.keyHash && it.isSharedPerUser })
     }
 }

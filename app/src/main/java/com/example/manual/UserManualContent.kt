@@ -13,32 +13,17 @@ object UserManualCatalog {
     val sections: List<ManualSection> = listOf(
         ManualSection(
             id = "getting_started",
-            titleEn = "1. Home & Optimization Session",
-            titleUr = "1۔ ہوم اسکرین اور نیٹ ورک آپٹیمائزیشن",
+            titleEn = "1. Optimize & Boost + Live Monitoring",
+            titleUr = "1۔ ون ٹیپ آپٹیمائز، بوسٹ اور لائیو مانیٹرنگ",
             stepsEn = listOf(
-                "Tap the large circular OPTIMIZE orb or 'Start Optimization' button on the Home screen to start continuous network stability monitoring.",
-                "While active, the status badge displays 'Monitoring' and shows your live transport (Wi-Fi or Cellular), active DNS profile, and data traffic.",
-                "To end background monitoring anytime, tap the 'Stop' button on the Home screen or 'Stop' directly inside the ongoing notification.",
+                "Tap the large circular OPTIMIZE orb or 'Optimize & Boost' button on the Home screen to optimize your network and start live stability monitoring in one step.",
+                "NET FAST inspects your Wi-Fi or Cellular link, measures baseline Ping, Jitter, Loss, Download and Upload speeds, clears stale HTTP sockets, benchmarks DNS resolvers, and displays a genuine Before vs After Report.",
+                "After the boost sweep finishes, live Monitoring stays active with your fastest DNS profile and data traffic counter. Tap 'Stop' anytime on Home or inside the notification to end the session.",
             ),
             stepsUr = listOf(
-                "ہوم اسکرین پر موجود بڑے گول 'OPTIMIZE' بٹن یا 'Start Optimization' پر ٹیپ کریں تاکہ مسلسل نیٹ ورک اسٹیبلٹی مانیٹرنگ شروع ہو جائے۔",
-                "مانیٹرنگ کے دوران اسٹیٹس 'Monitoring' نظر آئے گا اور آپ کا فعال نیٹ ورک (وائی فائی یا موبائل ڈیٹا)، DNS پروفائل اور ڈیٹا ٹریفک دکھایا جائے گا۔",
-                "کسی بھی وقت مانیٹرنگ بند کرنے کے لیے ہوم اسکرین یا نوٹیفکیشن میں موجود 'Stop' بٹن پر ٹیپ کریں۔",
-            ),
-        ),
-        ManualSection(
-            id = "one_tap_boost",
-            titleEn = "2. One Tap Boost & Before/After Report",
-            titleUr = "2۔ ون ٹیپ بوسٹ اور پہلے/بعد کی رپورٹ",
-            stepsEn = listOf(
-                "Tap 'One Tap Boost' on the Home screen to run a real 5-stage network diagnostic.",
-                "NET FAST inspects your active connection, measures baseline Ping, Jitter, Packet Loss, Download and Upload speeds, clears stale app HTTP sockets, and benchmarks public DNS resolvers.",
-                "After completion, review the genuine Before vs After Report card showing exact measured numbers and detected network notes without fake results.",
-            ),
-            stepsUr = listOf(
-                "ہوم اسکرین پر 'One Tap Boost' بٹن پر ٹیپ کریں تاکہ 5 مرحلوں پر مشتمل اصل نیٹ ورک تشخیص شروع ہو سکے۔",
-                "NET FAST آپ کے کنکشن کی جانچ کرتا ہے، پہلے کا پنگ، جٹر، پیکٹ لاس، ڈاؤن لوڈ اور اپ لوڈ اسپیڈ ناپتا ہے، پرانے ساکٹ کنکشن صاف کرتا ہے اور بہترین DNS تلاش کرتا ہے۔",
-                "مکمل ہونے کے بعد حقیقی 'Before vs After Report' دیکھیں جس میں اصل نتائج اور نیٹ ورک کے مشورے دیے جاتے ہیں۔",
+                "ہوم اسکرین پر موجود بڑے گول 'OPTIMIZE' بٹن یا 'Optimize & Boost' پر ٹیپ کریں تاکہ ایک ہی بٹن سے نیٹ ورک آپٹیمائزیشن اور لائیو مانیٹرنگ شروع ہو جائے۔",
+                "NET FAST آپ کے وائی فائی یا موبائل ڈیٹا کی جانچ کرتا ہے، پہلے کا پنگ، جٹر، پیکٹ لاس اور اسپیڈ ناپتا ہے، پرانے ساکٹ صاف کرتا ہے، تیز ترین DNS منتخب کرتا ہے اور حقیقی 'Before vs After Report' دکھاتا ہے۔",
+                "بوسٹ مکمل ہونے کے بعد لائیو مانیٹرنگ فعال رہتی ہے جسے آپ کسی بھی وقت ہوم اسکرین یا نوٹیفکیشن میں 'Stop' دبا کر بند کر سکتے ہیں۔",
             ),
         ),
         ManualSection(

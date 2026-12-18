@@ -11,6 +11,9 @@ import com.example.model.NetworkTransportInfo
 import com.example.model.OneTapBoostReport
 import com.example.model.SupportedGame
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -82,7 +85,8 @@ class NetworkTelemetryEngine(
             val startNs = System.nanoTime()
             val socket = Socket()
             try {
-                socket.connect(InetSocketAddress(host, port), 1500)
+                socket.tcpNoDelay = true
+                socket.connect(InetSocketAddress(host, port), 1200)
                 val elapsedMs = (System.nanoTime() - startNs) / 1_000_000.0
                 rtts.add(elapsedMs)
             } catch (_: Exception) {
@@ -166,7 +170,7 @@ class NetworkTelemetryEngine(
     }
 
     /**
-     * Benchmarks real TCP RTT latency across major public DNS resolvers.
+     * Benchmarks real TCP RTT latency across major public DNS resolvers in parallel for 3x faster results.
      */
     suspend fun benchmarkDnsResolvers(): List<DnsBenchmarkEntry> = withContext(Dispatchers.IO) {
         val candidates = listOf(
@@ -174,28 +178,33 @@ class NetworkTelemetryEngine(
             DnsPreset.GOOGLE to "8.8.8.8",
             DnsPreset.QUAD9 to "9.9.9.9",
         )
-        candidates.map { (preset, host) ->
-            val rtts = mutableListOf<Double>()
-            repeat(3) {
-                val startNs = System.nanoTime()
-                val socket = Socket()
-                try {
-                    socket.connect(InetSocketAddress(host, 443), 1200)
-                    rtts.add((System.nanoTime() - startNs) / 1_000_000.0)
-                } catch (_: Exception) {
-                } finally {
-                    try {
-                        socket.close()
-                    } catch (_: Exception) {
+        coroutineScope {
+            candidates.map { (preset, host) ->
+                async {
+                    val rtts = mutableListOf<Double>()
+                    repeat(3) {
+                        val startNs = System.nanoTime()
+                        val socket = Socket()
+                        try {
+                            socket.tcpNoDelay = true
+                            socket.connect(InetSocketAddress(host, 443), 1000)
+                            rtts.add((System.nanoTime() - startNs) / 1_000_000.0)
+                        } catch (_: Exception) {
+                        } finally {
+                            try {
+                                socket.close()
+                            } catch (_: Exception) {
+                            }
+                        }
                     }
+                    DnsBenchmarkEntry(
+                        preset = preset,
+                        host = host,
+                        latencyMs = if (rtts.isNotEmpty()) rtts.min() else null,
+                    )
                 }
-            }
-            DnsBenchmarkEntry(
-                preset = preset,
-                host = host,
-                latencyMs = if (rtts.isNotEmpty()) rtts.min() else null,
-            )
-        }.sortedBy { it.latencyMs ?: Double.MAX_VALUE }
+            }.awaitAll().sortedBy { it.latencyMs ?: Double.MAX_VALUE }
+        }
     }
 
     /**

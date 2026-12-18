@@ -23,6 +23,7 @@ import com.example.security.UserAppPreferences
 import com.example.security.UserPreferencesStore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -80,6 +81,8 @@ class NetFastMainViewModel(
 
     private val _uiBannerMessage = MutableStateFlow<String?>(null)
     val uiBannerMessage: StateFlow<String?> = _uiBannerMessage.asStateFlow()
+
+    private var activeBoostJob: Job? = null
 
     init {
         startLiveTrafficAndConnectivityMonitor()
@@ -223,7 +226,8 @@ class NetFastMainViewModel(
         }
     }
 
-    fun startOptimizationSession(context: Context) {
+    fun startOptimizationSession(context: Context = appContext) {
+        if (_telemetry.value.isOptimizing) return
         val prefs = preferences.value
         val netInfo = telemetryEngine.inspectNetworkConnection(context)
         if (!netInfo.isOnline) {
@@ -231,25 +235,93 @@ class NetFastMainViewModel(
             speakIfEnabled("No internet connection detected.")
             return
         }
-        val activeDnsHost = if (prefs.dnsPreset == DnsPreset.CUSTOM) prefs.customDnsPrimary else prefs.dnsPreset.primary
-        val activeDnsLabel = if (prefs.dnsPreset == DnsPreset.CUSTOM) "Custom ($activeDnsHost)" else prefs.dnsPreset.label
 
-        if (prefs.backgroundMonitoringEnabled) {
-            NetworkMonitorCoordinator.startMonitoring(
+        activeBoostJob?.cancel()
+        activeBoostJob = viewModelScope.launch {
+            _telemetry.update {
+                it.copy(isOptimizing = true, optimizationStepLabel = "1/5 Checking network interface...", errorMessage = null)
+            }
+            speakIfEnabled("Starting network optimization and diagnostics.")
+            val targetHost = prefs.selectedGame.probeHost
+            val res = telemetryEngine.runOneTapBoost(
                 context = context,
-                probeHost = activeDnsHost,
-                activeDnsLabel = activeDnsLabel,
-                showNotification = prefs.notificationsEnabled,
+                currentProbeHost = targetHost,
+                onStep = { step ->
+                    _telemetry.update { it.copy(optimizationStepLabel = step) }
+                },
+                onSelectFastestDns = { fastestPreset ->
+                    if (preferences.value.autoDnsBenchmark) {
+                        preferencesStore.setDnsPreset(fastestPreset)
+                    }
+                },
             )
-            speakIfEnabled("Network optimization and stability monitoring started.")
-        } else {
-            runOneTapBoost(context)
+
+            res.onSuccess { (report, dnsList) ->
+                _telemetry.update { cur ->
+                    cur.copy(
+                        pingMs = report.afterPingMs ?: cur.pingMs,
+                        jitterMs = report.afterJitterMs ?: cur.jitterMs,
+                        packetLossPercent = report.afterLossPercent ?: cur.packetLossPercent,
+                        downloadMbps = report.afterDownloadMbps ?: cur.downloadMbps,
+                        uploadMbps = report.afterUploadMbps ?: cur.uploadMbps,
+                        stabilityLabel = if (report.afterPingMs != null && report.afterJitterMs != null && report.afterLossPercent != null) {
+                            NetworkTelemetryEngine.classifyStability(
+                                report.afterPingMs,
+                                report.afterJitterMs,
+                                report.afterLossPercent,
+                            )
+                        } else cur.stabilityLabel,
+                        isOptimizing = false,
+                        optimizationStepLabel = null,
+                        optimizedDnsLabel = report.fastestDnsLabel,
+                        baselinePingMs = report.beforePingMs,
+                        optimizedPingMs = report.afterPingMs,
+                        dnsResults = dnsList,
+                        networkInfo = report.networkInfo,
+                        latestBoostReport = report,
+                        lastMeasuredAtMs = report.timestampMs,
+                    )
+                }
+
+                val latestPrefs = preferences.value
+                if (latestPrefs.backgroundMonitoringEnabled) {
+                    val activeDnsHost = if (latestPrefs.dnsPreset == DnsPreset.CUSTOM) latestPrefs.customDnsPrimary else latestPrefs.dnsPreset.primary
+                    val activeDnsLabel = report.fastestDnsLabel
+                        ?: if (latestPrefs.dnsPreset == DnsPreset.CUSTOM) "Custom ($activeDnsHost)" else latestPrefs.dnsPreset.label
+                    NetworkMonitorCoordinator.startMonitoring(
+                        context = context,
+                        probeHost = activeDnsHost,
+                        activeDnsLabel = activeDnsLabel,
+                        showNotification = latestPrefs.notificationsEnabled,
+                    )
+                }
+
+                _uiBannerMessage.value = "Optimization complete! Live monitoring is now active."
+                val afterPingText = report.afterPingMs?.let { "${it.toInt()} milliseconds" } ?: "verified"
+                speakIfEnabled("Optimization complete. Current ping is $afterPingText and monitoring is active.")
+            }.onFailure { err ->
+                if (err is CancellationException) throw err
+                _telemetry.update {
+                    it.copy(
+                        isOptimizing = false,
+                        optimizationStepLabel = null,
+                        errorMessage = err.localizedMessage ?: "Optimization check could not complete.",
+                    )
+                }
+                _uiBannerMessage.value = err.localizedMessage ?: "Optimization unavailable offline."
+                speakIfEnabled("Optimization could not complete while offline.")
+            }
         }
     }
 
-    fun stopOptimizationSession(context: Context) {
+    fun stopOptimizationSession(context: Context = appContext) {
+        activeBoostJob?.cancel()
+        activeBoostJob = null
+        _telemetry.update {
+            it.copy(isOptimizing = false, optimizationStepLabel = null)
+        }
         NetworkMonitorCoordinator.stopMonitoring(context)
-        speakIfEnabled("Network monitoring stopped.")
+        speakIfEnabled("Network optimization and monitoring stopped.")
     }
 
     fun measureNetworkDiagnostics(targetGame: SupportedGame = preferences.value.selectedGame) {

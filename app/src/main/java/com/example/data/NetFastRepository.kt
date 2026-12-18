@@ -6,6 +6,7 @@ import com.example.model.AccountType
 import com.example.model.AdminAuditLog
 import com.example.model.AppSettingsModel
 import com.example.model.BonusTaskItem
+import com.example.model.KeyRedemptionMode
 import com.example.model.PremiumKeyRecord
 import com.example.model.PremiumStatus
 import com.example.model.SubscriptionHistoryItem
@@ -186,6 +187,8 @@ class NetFastRepository(
                     "plan" to record.plan,
                     "durationDays" to record.durationDays,
                     "status" to "UNUSED",
+                    "redemptionMode" to record.redemptionMode,
+                    "redeemedByUsers" to record.redeemedByUsers,
                     "createdAt" to FieldValue.serverTimestamp(),
                 )
             ).await()
@@ -209,10 +212,20 @@ class NetFastRepository(
                 if (!keySnap.exists()) {
                     throw IllegalArgumentException("Activation key not found.")
                 }
+                val mode = keySnap.getString("redemptionMode") ?: KeyRedemptionMode.SINGLE_USE
+                val redeemedByUsers = (keySnap.get("redeemedByUsers") as? List<*>)
+                    ?.mapNotNull { it as? String }
+                    ?: emptyList()
                 val status = keySnap.getString("status") ?: "UNUSED"
-                if (status != "UNUSED") {
+
+                if (mode == KeyRedemptionMode.ONCE_PER_USER) {
+                    if (userId in redeemedByUsers) {
+                        throw IllegalStateException("This shared key has already been used on your User ID.")
+                    }
+                } else if (status != "UNUSED") {
                     throw IllegalStateException("This activation key has already been redeemed.")
                 }
+
                 val plan = keySnap.getString("plan") ?: SubscriptionPlan.THREE_DAYS.code
                 val days = (keySnap.getLong("durationDays") ?: 3L).toInt().coerceIn(1, 3650)
 
@@ -223,14 +236,26 @@ class NetFastRepository(
                 val baseMs = if (existingExpiry > nowMs) existingExpiry else nowMs
                 val newExpiry = com.google.firebase.Timestamp(Date(baseMs + days.toLong() * 86_400_000L))
 
-                tx.update(
-                    keyRef,
-                    mapOf(
-                        "status" to "REDEEMED",
-                        "redeemedBy" to userId,
-                        "redeemedAt" to FieldValue.serverTimestamp(),
+                if (mode == KeyRedemptionMode.ONCE_PER_USER) {
+                    tx.update(
+                        keyRef,
+                        mapOf(
+                            "redeemedByUsers" to (redeemedByUsers + userId),
+                            "redeemedBy" to userId,
+                            "redeemedAt" to FieldValue.serverTimestamp(),
+                        )
                     )
-                )
+                } else {
+                    tx.update(
+                        keyRef,
+                        mapOf(
+                            "status" to "REDEEMED",
+                            "redeemedByUsers" to (redeemedByUsers + userId).distinct(),
+                            "redeemedBy" to userId,
+                            "redeemedAt" to FieldValue.serverTimestamp(),
+                        )
+                    )
+                }
 
                 if (userSnap.exists()) {
                     tx.update(

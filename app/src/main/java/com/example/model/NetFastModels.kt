@@ -91,6 +91,11 @@ data class SubscriptionHistoryItem(
     @ServerTimestamp val createdAt: Timestamp? = null,
 )
 
+object KeyRedemptionMode {
+    const val SINGLE_USE = "SINGLE_USE"
+    const val ONCE_PER_USER = "ONCE_PER_USER"
+}
+
 @Keep
 @IgnoreExtraProperties
 data class PremiumKeyRecord(
@@ -100,11 +105,15 @@ data class PremiumKeyRecord(
     val plan: String = SubscriptionPlan.ONE_MONTH.code,
     val durationDays: Long = 30L,
     val status: String = "UNUSED",
+    val redemptionMode: String = KeyRedemptionMode.SINGLE_USE,
+    val redeemedByUsers: List<String> = emptyList(),
     val redeemedBy: String? = null,
     val redeemedByAuthUid: String? = null,
     val redeemedAt: Timestamp? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
-)
+) {
+    val isSharedPerUser: Boolean get() = redemptionMode == KeyRedemptionMode.ONCE_PER_USER
+}
 
 @Keep
 @IgnoreExtraProperties
