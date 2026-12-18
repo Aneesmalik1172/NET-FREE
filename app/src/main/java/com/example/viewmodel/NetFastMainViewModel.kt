@@ -1,6 +1,7 @@
 package com.example.viewmodel
 
 import android.content.Context
+import android.content.Intent
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.audio.VoiceAssistantManager
@@ -9,14 +10,18 @@ import com.example.data.NetFastRepository
 import com.example.model.AppSettingsModel
 import com.example.model.BonusTaskItem
 import com.example.model.DnsPreset
+import com.example.model.GameRouteItem
 import com.example.model.NetworkTelemetry
 import com.example.model.OptimizationSessionState
 import com.example.model.SubscriptionHistoryItem
 import com.example.model.SubscriptionPlan
 import com.example.model.SupportedGame
 import com.example.model.UserProfile
+import com.example.model.WireGuardProfile
+import com.example.model.WireGuardTunnelState
 import com.example.monitor.NetworkMonitorCoordinator
 import com.example.network.NetworkTelemetryEngine
+import com.example.network.WireGuardTunnelManager
 import com.example.security.IdentityManager
 import com.example.security.LocalVaultStore
 import com.example.security.UserAppPreferences
@@ -44,6 +49,7 @@ class NetFastMainViewModel(
     private val backendApiClient: BackendApiClient?,
     private val localVaultStore: LocalVaultStore = LocalVaultStore(appContext),
     private val voiceAssistant: VoiceAssistantManager? = VoiceAssistantManager(appContext),
+    private val wireGuardManager: WireGuardTunnelManager = WireGuardTunnelManager(appContext),
 ) : ViewModel() {
 
     val guestUserId: String = identityManager.getOrCreateGuestUserId()
@@ -69,6 +75,37 @@ class NetFastMainViewModel(
     private val _claimedBonusTaskIds = MutableStateFlow<Set<String>>(localVaultStore.loadClaimedBonusIds())
     val claimedBonusTaskIds: StateFlow<Set<String>> = _claimedBonusTaskIds.asStateFlow()
 
+    private val _adminGames = MutableStateFlow<List<GameRouteItem>>(localVaultStore.loadAdminGames())
+    val adminGames: StateFlow<List<GameRouteItem>> = _adminGames.asStateFlow()
+
+    private val _userCustomGames = MutableStateFlow<List<GameRouteItem>>(localVaultStore.loadCustomGames())
+    val userCustomGames: StateFlow<List<GameRouteItem>> = _userCustomGames.asStateFlow()
+
+    val allGames: StateFlow<List<GameRouteItem>> = kotlinx.coroutines.flow.combine(
+        _adminGames,
+        _userCustomGames,
+    ) { adminList, customList ->
+        (GameRouteItem.builtInGames + adminList + customList).distinctBy { it.id }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), GameRouteItem.builtInGames)
+
+    val activeGame: StateFlow<GameRouteItem> = kotlinx.coroutines.flow.combine(
+        allGames,
+        preferences,
+    ) { games, prefs ->
+        games.firstOrNull { it.id == prefs.selectedGameId }
+            ?: games.firstOrNull { it.id == prefs.selectedGame.id }
+            ?: GameRouteItem.fromSupportedGame(prefs.selectedGame)
+    }.stateIn(
+        viewModelScope,
+        SharingStarted.WhileSubscribed(5000L),
+        GameRouteItem.fromSupportedGame(SupportedGame.PUBG_MOBILE),
+    )
+
+    private val _wireGuardProfile = MutableStateFlow<WireGuardProfile?>(localVaultStore.loadWireGuardProfile())
+    val wireGuardProfile: StateFlow<WireGuardProfile?> = _wireGuardProfile.asStateFlow()
+
+    val wireGuardState: StateFlow<WireGuardTunnelState> = wireGuardManager.state
+
     val optimizationState: StateFlow<OptimizationSessionState> = NetworkMonitorCoordinator.state
 
     private val _telemetry = MutableStateFlow(
@@ -83,6 +120,7 @@ class NetFastMainViewModel(
     val uiBannerMessage: StateFlow<String?> = _uiBannerMessage.asStateFlow()
 
     private var activeBoostJob: Job? = null
+    private var wireGuardStatsJob: Job? = null
 
     init {
         startLiveTrafficAndConnectivityMonitor()
@@ -156,6 +194,23 @@ class NetFastMainViewModel(
         }
 
         viewModelScope.launch {
+            repo.observeAdminGames()
+                .catch { error ->
+                    val fsErr = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (fsErr == null && error is CancellationException) throw error
+                }
+                .collect { remoteGames ->
+                    val localAdmin = localVaultStore.loadAdminGames()
+                    val merged = (remoteGames + localAdmin)
+                        .distinctBy { it.id.ifBlank { "${it.title}_${it.probeHost}_${it.probePort}" } }
+                    localVaultStore.saveAdminGames(merged)
+                    _adminGames.value = merged
+                }
+        }
+
+        viewModelScope.launch {
             repo.observeSubscriptionHistory(guestUserId)
                 .catch { error ->
                     val fsErr = generateSequence(error) { it.cause }
@@ -179,6 +234,12 @@ class NetFastMainViewModel(
             .distinctBy { it.id.ifBlank { "${it.platform}_${it.url}_${it.rewardKey}" } }
             .filter { it.active }
         _bonusTasks.value = merged
+
+        val localAdminGames = localVaultStore.loadAdminGames()
+        _adminGames.value = (_adminGames.value + localAdminGames)
+            .distinctBy { it.id.ifBlank { "${it.title}_${it.probeHost}_${it.probePort}" } }
+        _userCustomGames.value = localVaultStore.loadCustomGames()
+        _wireGuardProfile.value = localVaultStore.loadWireGuardProfile()
     }
 
     private fun startLiveTrafficAndConnectivityMonitor() {
@@ -242,7 +303,7 @@ class NetFastMainViewModel(
                 it.copy(isOptimizing = true, optimizationStepLabel = "1/5 Checking network interface...", errorMessage = null)
             }
             speakIfEnabled("Starting network optimization and diagnostics.")
-            val targetHost = prefs.selectedGame.probeHost
+            val targetHost = activeGame.value.probeHost
             val res = telemetryEngine.runOneTapBoost(
                 context = context,
                 currentProbeHost = targetHost,
@@ -324,7 +385,11 @@ class NetFastMainViewModel(
         speakIfEnabled("Network optimization and monitoring stopped.")
     }
 
-    fun measureNetworkDiagnostics(targetGame: SupportedGame = preferences.value.selectedGame) {
+    fun measureNetworkDiagnostics(targetGame: SupportedGame) {
+        measureNetworkDiagnostics(GameRouteItem.fromSupportedGame(targetGame))
+    }
+
+    fun measureNetworkDiagnostics(targetGame: GameRouteItem = activeGame.value) {
         if (_telemetry.value.isProbing) return
         viewModelScope.launch {
             val netInfo = telemetryEngine.inspectNetworkConnection(appContext)
@@ -352,7 +417,7 @@ class NetFastMainViewModel(
                 )
             }
             result.pingMs?.let { p ->
-                speakIfEnabled("Ping is ${p.toInt()} milliseconds. Stability is ${result.stabilityLabel}.")
+                speakIfEnabled("Ping for ${targetGame.title} is ${p.toInt()} milliseconds. Stability is ${result.stabilityLabel}.")
             }
         }
     }
@@ -634,6 +699,110 @@ class NetFastMainViewModel(
     fun setNotifications(enabled: Boolean) = viewModelScope.launch { preferencesStore.setNotifications(enabled) }
     fun setGamingMode(enabled: Boolean) = viewModelScope.launch { preferencesStore.setGamingMode(enabled) }
     fun setSelectedGame(game: SupportedGame) = viewModelScope.launch { preferencesStore.setSelectedGame(game) }
+    fun selectGame(game: GameRouteItem) = viewModelScope.launch { preferencesStore.setSelectedGameId(game.id) }
+
+    fun addCustomGame(title: String, probeHost: String, probePort: Int, tip: String = "") {
+        val cleanTitle = title.trim()
+        val cleanHost = probeHost.trim()
+        if (cleanTitle.length < 2) {
+            _uiBannerMessage.value = "Enter a valid game name (at least 2 characters)."
+            return
+        }
+        if (cleanHost.length < 3) {
+            _uiBannerMessage.value = "Enter a valid server host or IP (e.g. 1.1.1.1)."
+            return
+        }
+        val (added, updated) = localVaultStore.addCustomGame(cleanTitle, cleanHost, probePort, tip)
+        _userCustomGames.value = updated
+        viewModelScope.launch {
+            preferencesStore.setSelectedGameId(added.id)
+        }
+        _uiBannerMessage.value = "Added '${added.title}' to your Gaming Mode list."
+        measureNetworkDiagnostics(added)
+    }
+
+    fun deleteCustomGame(gameId: String) {
+        val updated = localVaultStore.deleteCustomGame(gameId)
+        _userCustomGames.value = updated
+        if (preferences.value.selectedGameId == gameId) {
+            viewModelScope.launch {
+                preferencesStore.setSelectedGameId(SupportedGame.PUBG_MOBILE.id)
+            }
+        }
+        _uiBannerMessage.value = "Custom game removed."
+    }
+
+    fun importWireGuardConfig(profileName: String, rawConfig: String): Result<WireGuardProfile> {
+        if (!_userProfile.value.isCurrentlyPremium) {
+            val err = IllegalStateException("Optional WireGuard mode requires an active Premium pass.")
+            _uiBannerMessage.value = err.message
+            return Result.failure(err)
+        }
+        val parsed = wireGuardManager.parseAndValidateConfig(profileName, rawConfig)
+        parsed.onSuccess { profile ->
+            localVaultStore.saveWireGuardProfile(profile)
+            _wireGuardProfile.value = profile
+            _uiBannerMessage.value = "WireGuard profile '${profile.profileName}' saved."
+            speakIfEnabled("WireGuard profile saved and ready.")
+        }.onFailure { err ->
+            _uiBannerMessage.value = err.localizedMessage ?: "Invalid WireGuard configuration."
+        }
+        return parsed
+    }
+
+    fun clearWireGuardProfile() {
+        viewModelScope.launch {
+            stopWireGuardTunnel()
+            localVaultStore.clearWireGuardProfile()
+            _wireGuardProfile.value = null
+            _uiBannerMessage.value = "WireGuard profile removed."
+        }
+    }
+
+    fun prepareWireGuardVpnIntent(context: Context = appContext): Intent? {
+        return wireGuardManager.prepareVpnIntent(context)
+    }
+
+    fun startWireGuardTunnel() {
+        if (!_userProfile.value.isCurrentlyPremium) {
+            _uiBannerMessage.value = "Optional WireGuard tunnel requires an active Premium pass."
+            return
+        }
+        val profile = _wireGuardProfile.value
+        if (profile == null) {
+            _uiBannerMessage.value = "Import or paste a WireGuard .conf profile first."
+            return
+        }
+        viewModelScope.launch {
+            speakIfEnabled("Connecting optional WireGuard tunnel.")
+            val res = wireGuardManager.connect(profile)
+            res.onSuccess {
+                wireGuardStatsJob?.cancel()
+                wireGuardStatsJob = viewModelScope.launch {
+                    while (isActive && wireGuardState.value is WireGuardTunnelState.Connected) {
+                        delay(1500L)
+                        wireGuardManager.refreshTrafficStats()
+                    }
+                }
+                _uiBannerMessage.value = "WireGuard tunnel connected (${profile.endpointSummary})."
+                speakIfEnabled("WireGuard tunnel connected.")
+            }.onFailure { err ->
+                _uiBannerMessage.value = err.localizedMessage ?: "Could not start WireGuard tunnel."
+                speakIfEnabled("Could not start WireGuard tunnel.")
+            }
+        }
+    }
+
+    fun stopWireGuardTunnel() {
+        wireGuardStatsJob?.cancel()
+        wireGuardStatsJob = null
+        viewModelScope.launch {
+            wireGuardManager.disconnect()
+            _uiBannerMessage.value = "WireGuard tunnel disconnected."
+            speakIfEnabled("WireGuard tunnel disconnected.")
+        }
+    }
+
     fun setDnsPreset(preset: DnsPreset) = viewModelScope.launch { preferencesStore.setDnsPreset(preset) }
     fun setCustomDns(primary: String, secondary: String) = viewModelScope.launch { preferencesStore.setCustomDns(primary, secondary) }
     fun setBackgroundMonitoring(enabled: Boolean) = viewModelScope.launch { preferencesStore.setBackgroundMonitoring(enabled) }

@@ -128,6 +128,7 @@ data class UserAppPreferences(
     val notificationsEnabled: Boolean = true,
     val gamingModeEnabled: Boolean = false,
     val selectedGame: SupportedGame = SupportedGame.PUBG_MOBILE,
+    val selectedGameId: String = selectedGame.id,
     val dnsPreset: DnsPreset = DnsPreset.CLOUDFLARE,
     val customDnsPrimary: String = "1.1.1.1",
     val customDnsSecondary: String = "1.0.0.1",
@@ -145,6 +146,7 @@ class UserPreferencesStore(private val context: Context) {
         val NOTIFICATIONS = booleanPreferencesKey("notifications_enabled")
         val GAMING_MODE = booleanPreferencesKey("gaming_mode_enabled")
         val SELECTED_GAME = stringPreferencesKey("selected_game")
+        val SELECTED_GAME_ID = stringPreferencesKey("selected_game_id")
         val DNS_PRESET = stringPreferencesKey("dns_preset")
         val CUSTOM_DNS_PRIMARY = stringPreferencesKey("custom_dns_primary")
         val CUSTOM_DNS_SECONDARY = stringPreferencesKey("custom_dns_secondary")
@@ -155,12 +157,14 @@ class UserPreferencesStore(private val context: Context) {
     }
 
     val preferencesFlow: Flow<UserAppPreferences> = context.netFastDataStore.data.map { prefs ->
+        val rawSelectedId = prefs[Keys.SELECTED_GAME_ID] ?: prefs[Keys.SELECTED_GAME] ?: SupportedGame.PUBG_MOBILE.id
         UserAppPreferences(
             darkTheme = prefs[Keys.DARK_THEME] ?: false,
             languageCode = prefs[Keys.LANGUAGE] ?: "en",
             notificationsEnabled = prefs[Keys.NOTIFICATIONS] ?: true,
             gamingModeEnabled = prefs[Keys.GAMING_MODE] ?: false,
-            selectedGame = SupportedGame.fromId(prefs[Keys.SELECTED_GAME]),
+            selectedGame = SupportedGame.fromId(rawSelectedId),
+            selectedGameId = rawSelectedId,
             dnsPreset = DnsPreset.fromId(prefs[Keys.DNS_PRESET]),
             customDnsPrimary = prefs[Keys.CUSTOM_DNS_PRIMARY] ?: "1.1.1.1",
             customDnsSecondary = prefs[Keys.CUSTOM_DNS_SECONDARY] ?: "1.0.0.1",
@@ -175,7 +179,16 @@ class UserPreferencesStore(private val context: Context) {
     suspend fun setLanguage(code: String) = update { it[Keys.LANGUAGE] = code }
     suspend fun setNotifications(enabled: Boolean) = update { it[Keys.NOTIFICATIONS] = enabled }
     suspend fun setGamingMode(enabled: Boolean) = update { it[Keys.GAMING_MODE] = enabled }
-    suspend fun setSelectedGame(game: SupportedGame) = update { it[Keys.SELECTED_GAME] = game.id }
+    suspend fun setSelectedGame(game: SupportedGame) = update {
+        it[Keys.SELECTED_GAME] = game.id
+        it[Keys.SELECTED_GAME_ID] = game.id
+    }
+    suspend fun setSelectedGameId(gameId: String) = update {
+        it[Keys.SELECTED_GAME_ID] = gameId
+        SupportedGame.entries.firstOrNull { g -> g.id == gameId }?.let { match ->
+            it[Keys.SELECTED_GAME] = match.id
+        }
+    }
     suspend fun setDnsPreset(preset: DnsPreset) = update { it[Keys.DNS_PRESET] = preset.id }
     suspend fun setCustomDns(primary: String, secondary: String) = update {
         it[Keys.CUSTOM_DNS_PRIMARY] = primary.trim()

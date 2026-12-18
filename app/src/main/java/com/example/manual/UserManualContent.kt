@@ -43,17 +43,19 @@ object UserManualCatalog {
         ),
         ManualSection(
             id = "gaming_mode",
-            titleEn = "4. PUBG & Gaming Mode",
-            titleUr = "4۔ PUBG اور گیمنگ موڈ",
+            titleEn = "4. PUBG, Custom Games & Optional WireGuard",
+            titleUr = "4۔ PUBG، کسٹم گیمز اور آپشنل وائرگارڈ",
             stepsEn = listOf(
                 "Open the 'Gaming' tab from the bottom navigation bar or tap 'PUBG Gaming Mode' on the Home screen.",
-                "Select your game (PUBG Mobile, BGMI, Free Fire, Call of Duty Mobile, or Other Online Games) and tap 'Run Probe' to check live game-route ping and stability.",
-                "Follow the Stability Recommendations card for Wi-Fi 5 GHz, signal lock, and background download tips. NET FAST never modifies game files and is 100% anti-cheat safe.",
+                "Choose PUBG Mobile, BGMI, Free Fire, COD Mobile, any Admin-published live game, or tap 'Add Game' to add your own custom online game server and port for latency testing.",
+                "Follow the Stability Recommendations card for Wi-Fi 5 GHz, signal lock, and background download tips. Default diagnostics never modify game files and are 100% anti-cheat safe.",
+                "Premium users can optionally scroll to 'Optional WireGuard Tunnel' inside Gaming Mode to import or paste a .conf profile and toggle WireGuard connectivity on or off.",
             ),
             stepsUr = listOf(
                 "نیچے نیویگیشن بار سے 'Gaming' ٹیب کھولیں یا ہوم اسکرین پر 'PUBG Gaming Mode' پر ٹیپ کریں۔",
-                "اپنی گیم (PUBG Mobile، BGMI، Free Fire، CODM وغیرہ) منتخب کریں اور لائیو پنگ اور اسٹیبلٹی چیک کرنے کے لیے 'Run Probe' دبائیں۔",
-                "وائی فائی 5 GHz، بہتر سگنل اور بیک گراؤنڈ ڈاؤن لوڈز روکنے کی ہدایات پر عمل کریں۔ NET FAST گیم فائلز میں کوئی تبدیلی نہیں کرتا اور اینٹی چیٹ کے لیے 100% محفوظ ہے۔",
+                "PUBG Mobile، BGMI، Free Fire، COD Mobile یا ایڈمن کی جانب سے شائع کردہ کوئی بھی گیم منتخب کریں، یا 'Add Game' دبا کر اپنی مرضی کی آن لائن گیم اور سرور شامل کریں۔",
+                "وائی فائی 5 GHz، بہتر سگنل اور بیک گراؤنڈ ڈاؤن لوڈز روکنے کی ہدایات پر عمل کریں۔ ڈیفالٹ موڈ گیم فائلز میں کوئی تبدیلی نہیں کرتا اور اینٹی چیٹ کے لیے 100% محفوظ ہے۔",
+                "پریمیم صارفین گیمنگ ٹیب میں نیچے موجود 'Optional WireGuard Tunnel' کارڈ سے اپنی .conf فائل امپورٹ یا پیسٹ کر کے وائرگارڈ کنیکٹیویٹی آن یا آف کر سکتے ہیں۔",
             ),
         ),
         ManualSection(

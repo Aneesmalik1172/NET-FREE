@@ -208,6 +208,69 @@ enum class SupportedGame(
     }
 }
 
+enum class GameSource(val code: String) {
+    BUILTIN("BUILTIN"),
+    ADMIN("ADMIN"),
+    USER_CUSTOM("USER_CUSTOM");
+
+    companion object {
+        fun fromCode(code: String?): GameSource =
+            entries.firstOrNull { it.code.equals(code, ignoreCase = true) } ?: BUILTIN
+    }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class GameRouteItem(
+    @DocumentId val id: String = "",
+    val title: String = "",
+    val probeHost: String = "1.1.1.1",
+    val probePort: Int = 443,
+    val tip: String = "",
+    val source: String = GameSource.ADMIN.code,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null,
+) {
+    val resolvedSource: GameSource get() = GameSource.fromCode(source)
+
+    companion object {
+        fun fromSupportedGame(game: SupportedGame): GameRouteItem = GameRouteItem(
+            id = game.id,
+            title = game.title,
+            probeHost = game.probeHost,
+            probePort = game.probePort,
+            tip = "",
+            source = GameSource.BUILTIN.code,
+        )
+
+        val builtInGames: List<GameRouteItem> =
+            SupportedGame.entries.map { fromSupportedGame(it) }
+    }
+}
+
+data class WireGuardProfile(
+    val profileName: String = "Gaming Profile",
+    val rawConfig: String = "",
+    val interfaceAddress: String = "",
+    val dnsSummary: String = "",
+    val endpointSummary: String = "",
+    val allowedIpsSummary: String = "",
+    val updatedAtMs: Long = 0L,
+)
+
+sealed interface WireGuardTunnelState {
+    data object Disconnected : WireGuardTunnelState
+    data class Connecting(val profileName: String) : WireGuardTunnelState
+    data class Connected(
+        val profileName: String,
+        val endpoint: String,
+        val rxBytes: Long = 0L,
+        val txBytes: Long = 0L,
+        val startedAtMs: Long = 0L,
+    ) : WireGuardTunnelState
+    data class Error(val message: String) : WireGuardTunnelState
+}
+
 enum class DnsPreset(
     val id: String,
     val label: String,

@@ -6,6 +6,8 @@ import com.example.model.AccountType
 import com.example.model.AdminAuditLog
 import com.example.model.AppSettingsModel
 import com.example.model.BonusTaskItem
+import com.example.model.GameRouteItem
+import com.example.model.GameSource
 import com.example.model.KeyRedemptionMode
 import com.example.model.PremiumKeyRecord
 import com.example.model.PremiumStatus
@@ -167,6 +169,62 @@ class NetFastRepository(
         val path = "bonus_tasks/$taskId"
         return try {
             db.collection("bonus_tasks").document(taskId).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    // --- Admin-Published Gaming Routes (visible to all users) ---
+    fun observeAdminGames(): Flow<List<GameRouteItem>> = flow {
+        val path = "gaming_games"
+        emitAll(
+            db.collection(path)
+                .limit(60)
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(GameRouteItem::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .filter { it.title.isNotBlank() && it.probeHost.isNotBlank() }
+                        .sortedByDescending { it.createdAt?.toDate()?.time ?: 0L }
+                }
+                .catch { error ->
+                    handleFlowError(error, OperationType.LIST, path)
+                    throw error
+                }
+        )
+    }
+
+    suspend fun saveAdminGame(game: GameRouteItem): Result<Unit> {
+        val gameId = game.id.ifBlank { "admin_game_${System.currentTimeMillis()}" }
+        val path = "gaming_games/$gameId"
+        return try {
+            db.collection("gaming_games").document(gameId).set(
+                mapOf(
+                    "title" to game.title.trim().take(80),
+                    "probeHost" to game.probeHost.trim().take(120),
+                    "probePort" to game.probePort.coerceIn(1, 65535),
+                    "tip" to game.tip.trim().take(250),
+                    "source" to GameSource.ADMIN.code,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteAdminGame(gameId: String): Result<Unit> {
+        val path = "gaming_games/$gameId"
+        return try {
+            db.collection("gaming_games").document(gameId).delete().await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e

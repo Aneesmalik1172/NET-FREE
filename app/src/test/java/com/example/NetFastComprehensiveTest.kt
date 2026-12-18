@@ -17,6 +17,8 @@ import com.example.model.AppSettingsModel
 import com.example.model.BonusPlatform
 import com.example.model.BonusTaskItem
 import com.example.model.DashboardStatistics
+import com.example.model.GameRouteItem
+import com.example.model.GameSource
 import com.example.model.KeyRedemptionMode
 import com.example.model.NetworkTelemetry
 import com.example.model.NetworkTransportInfo
@@ -26,6 +28,7 @@ import com.example.model.SubscriptionPlan
 import com.example.model.SupportedGame
 import com.example.model.UserProfile
 import com.example.network.NetworkTelemetryEngine
+import com.example.network.WireGuardTunnelManager
 import com.example.security.IdentityManager
 import com.example.security.LocalVaultStore
 import com.example.security.UserAppPreferences
@@ -592,5 +595,115 @@ class NetFastComprehensiveTest {
         assertTrue("Shared key should be generated cleanly", sharedResult != null && sharedResult.rawKey.startsWith("NF-"))
         assertEquals(7, sharedResult?.durationDays)
         assertTrue(vm.keys.value.any { it.keyHash == sharedResult?.keyHash && it.isSharedPerUser })
+    }
+
+    @Test
+    fun `custom game addition WireGuard config validation and Premium gating work correctly`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val vault = LocalVaultStore(context)
+        val (addedGame, customList) = vault.addCustomGame("Valorant Mobile", "1.1.1.1", 443, "SG Node")
+        assertEquals("Valorant Mobile", addedGame.title)
+        assertEquals(GameSource.USER_CUSTOM, addedGame.resolvedSource)
+        assertTrue(customList.any { it.id == addedGame.id })
+
+        val wgManager = WireGuardTunnelManager(context)
+        val invalidParse = wgManager.parseAndValidateConfig("Broken", "invalid text")
+        assertTrue(invalidParse.isFailure)
+
+        val validConf = """
+            [Interface]
+            PrivateKey = yAnz5TF+lXXJte14tji3zlMNq+hd2rYUIgJBgB3fBmk=
+            Address = 10.0.0.2/32
+            DNS = 1.1.1.1
+
+            [Peer]
+            PublicKey = xTIBA5rboUvnH4htodjb6e697QjLERt1NAB4mZqp8Dg=
+            AllowedIPs = 0.0.0.0/0
+            Endpoint = 198.51.100.1:51820
+        """.trimIndent()
+        val parsed = wgManager.parseAndValidateConfig("PUBG-SG.conf", validConf)
+        assertTrue("Valid WireGuard .conf must parse cleanly", parsed.isSuccess)
+        val profile = parsed.getOrThrow()
+        assertEquals("PUBG-SG", profile.profileName)
+        assertEquals("198.51.100.1:51820", profile.endpointSummary)
+        assertTrue(profile.dnsSummary.contains("1.1.1.1"))
+
+        val freeUser = UserProfile(userId = "NETFAST-FREEUSER0001", premiumStatus = PremiumStatus.FREE.code)
+        val adminGame = GameRouteItem(
+            id = "admin_game_val",
+            title = "Valorant Live",
+            probeHost = "1.1.1.1",
+            probePort = 443,
+            source = GameSource.ADMIN.code,
+        )
+        var capturedCustomGame: Triple<String, String, Int>? = null
+        composeRule.setContent {
+            NetFastTheme(darkTheme = false) {
+                GamingScreen(
+                    userProfile = freeUser,
+                    preferences = UserAppPreferences(),
+                    telemetry = NetworkTelemetry(networkInfo = NetworkTransportInfo(isOnline = true, transportLabel = "Wi-Fi")),
+                    games = GameRouteItem.builtInGames + adminGame + customList,
+                    onAddCustomGame = { title, host, port, _ -> capturedCustomGame = Triple(title, host, port) },
+                    onToggleGamingMode = {},
+                    onSelectDnsPreset = {},
+                    onRunGameProbe = {},
+                    onRunDnsBenchmark = {},
+                    onNavigateToPremium = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("game_chip_admin_game_val").assertIsDisplayed()
+        composeRule.onNodeWithTag("gaming_add_game_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("custom_game_name_input").performTextReplacement("COD Warzone")
+        composeRule.onNodeWithTag("custom_game_host_input").performTextReplacement("8.8.8.8")
+        composeRule.onNodeWithTag("custom_game_port_input").performTextReplacement("443")
+        composeRule.onNodeWithTag("save_custom_game_button").performClick()
+        assertEquals(Triple("COD Warzone", "8.8.8.8", 443), capturedCustomGame)
+
+        composeRule.onNodeWithTag("gaming_list")
+            .performScrollToNode(hasTestTag("wireguard_paste_button"))
+        composeRule.onNodeWithTag("wireguard_paste_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("wireguard_premium_dialog").assertIsDisplayed()
+    }
+
+    @Test
+    fun `admin games tab publishes game profile for all users`() {
+        var publishedGame: Triple<String, String, Int>? = null
+        composeRule.setContent {
+            NetFastTheme(darkTheme = false) {
+                AdminDashboardScreen(
+                    statistics = DashboardStatistics(),
+                    users = emptyList(),
+                    userSearchQuery = "",
+                    keys = emptyList(),
+                    lastGeneratedKey = null,
+                    auditLogs = emptyList(),
+                    appSettings = AppSettingsModel(),
+                    isBusy = false,
+                    adminMessage = null,
+                    onSearchUsersChange = {},
+                    onGenerateKey = {},
+                    onSaveAdminGame = { title, host, port, _ -> publishedGame = Triple(title, host, port) },
+                    onActivateDirect = { _, _ -> },
+                    onExtendUser = { _, _ -> },
+                    onRevokeUser = {},
+                    onSaveAppSettings = { _, _, _ -> },
+                    onLogout = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("admin_tab_games").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("admin_game_title_input").performScrollTo().performTextReplacement("Free Fire Max")
+        composeRule.onNodeWithTag("admin_game_host_input").performScrollTo().performTextReplacement("1.0.0.1")
+        composeRule.onNodeWithTag("admin_game_port_input").performScrollTo().performTextReplacement("443")
+        composeRule.onNodeWithTag("admin_game_save_button").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertEquals(Triple("Free Fire Max", "1.0.0.1", 443), publishedGame)
     }
 }

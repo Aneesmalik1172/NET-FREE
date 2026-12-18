@@ -4,12 +4,15 @@ import android.content.Context
 import com.example.model.AccountType
 import com.example.model.BonusPlatform
 import com.example.model.BonusTaskItem
+import com.example.model.GameRouteItem
+import com.example.model.GameSource
 import com.example.model.KeyRedemptionMode
 import com.example.model.PremiumKeyRecord
 import com.example.model.PremiumStatus
 import com.example.model.SubscriptionHistoryItem
 import com.example.model.SubscriptionPlan
 import com.example.model.UserProfile
+import com.example.model.WireGuardProfile
 import com.google.firebase.Timestamp
 import org.json.JSONArray
 import org.json.JSONObject
@@ -378,6 +381,136 @@ class LocalVaultStore(context: Context) {
         return updated
     }
 
+    // --- Custom & Admin Game Routes ---
+    fun loadCustomGames(): List<GameRouteItem> =
+        decodeGamesJson(prefs.getString(KEY_USER_CUSTOM_GAMES_JSON, "[]") ?: "[]", GameSource.USER_CUSTOM)
+
+    fun saveCustomGames(games: List<GameRouteItem>) {
+        prefs.edit().putString(KEY_USER_CUSTOM_GAMES_JSON, encodeGamesJson(games)).apply()
+    }
+
+    fun addCustomGame(title: String, probeHost: String, probePort: Int, tip: String = ""): Pair<GameRouteItem, List<GameRouteItem>> {
+        val cleanTitle = title.trim().take(60)
+        val cleanHost = probeHost.trim().take(120)
+        val safePort = probePort.coerceIn(1, 65535)
+        val item = GameRouteItem(
+            id = "custom_game_${System.currentTimeMillis()}",
+            title = cleanTitle,
+            probeHost = cleanHost,
+            probePort = safePort,
+            tip = tip.trim().take(240),
+            source = GameSource.USER_CUSTOM.code,
+            createdAt = Timestamp(Date()),
+        )
+        val updated = (listOf(item) + loadCustomGames()).distinctBy { it.id }
+        saveCustomGames(updated)
+        return item to updated
+    }
+
+    fun deleteCustomGame(gameId: String): List<GameRouteItem> {
+        val updated = loadCustomGames().filterNot { it.id == gameId }
+        saveCustomGames(updated)
+        return updated
+    }
+
+    fun loadAdminGames(): List<GameRouteItem> =
+        decodeGamesJson(prefs.getString(KEY_ADMIN_GAMES_JSON, "[]") ?: "[]", GameSource.ADMIN)
+
+    fun saveAdminGames(games: List<GameRouteItem>) {
+        prefs.edit().putString(KEY_ADMIN_GAMES_JSON, encodeGamesJson(games)).apply()
+    }
+
+    fun addOrUpdateAdminGame(game: GameRouteItem): List<GameRouteItem> {
+        val list = loadAdminGames().filterNot { it.id == game.id }.toMutableList()
+        list.add(0, game)
+        saveAdminGames(list)
+        return list
+    }
+
+    fun deleteAdminGame(gameId: String): List<GameRouteItem> {
+        val list = loadAdminGames().filterNot { it.id == gameId }
+        saveAdminGames(list)
+        return list
+    }
+
+    private fun decodeGamesJson(raw: String, fallbackSource: GameSource): List<GameRouteItem> {
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val o = arr.getJSONObject(i)
+                    val title = o.optString("title")
+                    val host = o.optString("probeHost")
+                    if (title.isNotBlank() && host.isNotBlank()) {
+                        add(
+                            GameRouteItem(
+                                id = o.optString("id"),
+                                title = title,
+                                probeHost = host,
+                                probePort = o.optInt("probePort", 443).coerceIn(1, 65535),
+                                tip = o.optString("tip"),
+                                source = o.optString("source", fallbackSource.code),
+                                createdAt = Timestamp(Date(o.optLong("createdAtMs", System.currentTimeMillis()))),
+                            )
+                        )
+                    }
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun encodeGamesJson(games: List<GameRouteItem>): String {
+        val arr = JSONArray()
+        games.take(100).forEach { g ->
+            arr.put(
+                JSONObject()
+                    .put("id", g.id)
+                    .put("title", g.title)
+                    .put("probeHost", g.probeHost)
+                    .put("probePort", g.probePort)
+                    .put("tip", g.tip)
+                    .put("source", g.source)
+                    .put("createdAtMs", g.createdAt?.toDate()?.time ?: System.currentTimeMillis())
+            )
+        }
+        return arr.toString()
+    }
+
+    // --- Optional WireGuard Profile ---
+    fun loadWireGuardProfile(): WireGuardProfile? {
+        val raw = prefs.getString(KEY_WG_PROFILE_JSON, null) ?: return null
+        return runCatching {
+            val o = JSONObject(raw)
+            val conf = o.optString("rawConfig")
+            if (conf.isBlank()) return null
+            WireGuardProfile(
+                profileName = o.optString("profileName", "Gaming Profile"),
+                rawConfig = conf,
+                interfaceAddress = o.optString("interfaceAddress"),
+                dnsSummary = o.optString("dnsSummary"),
+                endpointSummary = o.optString("endpointSummary"),
+                allowedIpsSummary = o.optString("allowedIpsSummary"),
+                updatedAtMs = o.optLong("updatedAtMs", System.currentTimeMillis()),
+            )
+        }.getOrNull()
+    }
+
+    fun saveWireGuardProfile(profile: WireGuardProfile) {
+        val obj = JSONObject()
+            .put("profileName", profile.profileName)
+            .put("rawConfig", profile.rawConfig)
+            .put("interfaceAddress", profile.interfaceAddress)
+            .put("dnsSummary", profile.dnsSummary)
+            .put("endpointSummary", profile.endpointSummary)
+            .put("allowedIpsSummary", profile.allowedIpsSummary)
+            .put("updatedAtMs", profile.updatedAtMs)
+        prefs.edit().putString(KEY_WG_PROFILE_JSON, obj.toString()).apply()
+    }
+
+    fun clearWireGuardProfile() {
+        prefs.edit().remove(KEY_WG_PROFILE_JSON).apply()
+    }
+
     companion object {
         private const val PREFS_NAME = "netfast_local_vault"
         private const val KEY_ADMIN_PW_HASH = "admin_pw_hash"
@@ -391,6 +524,9 @@ class LocalVaultStore(context: Context) {
         private const val KEY_BONUS_TASKS_JSON = "bonus_tasks_json"
         private const val KEY_VISITED_BONUS_IDS = "visited_bonus_ids"
         private const val KEY_CLAIMED_BONUS_IDS = "claimed_bonus_ids"
+        private const val KEY_USER_CUSTOM_GAMES_JSON = "user_custom_games_json"
+        private const val KEY_ADMIN_GAMES_JSON = "admin_games_json"
+        private const val KEY_WG_PROFILE_JSON = "wg_profile_json"
         private const val DAY_MS = 86_400_000L
 
         fun sha256Hex(input: String): String {

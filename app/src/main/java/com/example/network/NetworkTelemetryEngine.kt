@@ -6,6 +6,7 @@ import android.net.NetworkCapabilities
 import android.net.TrafficStats
 import com.example.model.DnsBenchmarkEntry
 import com.example.model.DnsPreset
+import com.example.model.GameRouteItem
 import com.example.model.NetworkTelemetry
 import com.example.model.NetworkTransportInfo
 import com.example.model.OneTapBoostReport
@@ -320,8 +321,16 @@ class NetworkTelemetryEngine(
         fun generateGamingTroubleshootingTips(
             telemetry: NetworkTelemetry,
             game: SupportedGame,
+        ): List<String> = generateGamingTroubleshootingTips(telemetry, GameRouteItem.fromSupportedGame(game))
+
+        fun generateGamingTroubleshootingTips(
+            telemetry: NetworkTelemetry,
+            game: GameRouteItem,
         ): List<String> {
             val tips = mutableListOf<String>()
+            if (game.tip.isNotBlank()) {
+                tips.add("${game.title}: ${game.tip}")
+            }
             val info = telemetry.networkInfo
             if (!info.isOnline) {
                 tips.add("Connect to a stable Wi-Fi or 4G/5G cellular network before launching ${game.title}.")

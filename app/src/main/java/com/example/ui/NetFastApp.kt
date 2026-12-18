@@ -1,6 +1,7 @@
 package com.example.ui
 
 import android.Manifest
+import android.app.Activity
 import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -158,6 +159,10 @@ private fun NetFastNavHost(
     val bonusTasks by mainViewModel.bonusTasks.collectAsStateWithLifecycle()
     val visitedBonusIds by mainViewModel.visitedBonusTaskIds.collectAsStateWithLifecycle()
     val claimedBonusIds by mainViewModel.claimedBonusTaskIds.collectAsStateWithLifecycle()
+    val allGames by mainViewModel.allGames.collectAsStateWithLifecycle()
+    val activeGame by mainViewModel.activeGame.collectAsStateWithLifecycle()
+    val wireGuardProfile by mainViewModel.wireGuardProfile.collectAsStateWithLifecycle()
+    val wireGuardState by mainViewModel.wireGuardState.collectAsStateWithLifecycle()
     val isRedeeming by mainViewModel.keyRedemptionBusy.collectAsStateWithLifecycle()
     val bannerMessage by mainViewModel.uiBannerMessage.collectAsStateWithLifecycle()
 
@@ -172,6 +177,31 @@ private fun NetFastNavHost(
         contract = ActivityResultContracts.RequestPermission(),
     ) {
         mainViewModel.startOptimizationSession(context)
+    }
+
+    val vpnConsentLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            mainViewModel.startWireGuardTunnel()
+        } else {
+            scope.launch {
+                snackbarHostState.showSnackbar("System tunnel permission is required to enable WireGuard.")
+            }
+        }
+    }
+
+    fun triggerToggleWireGuard(wantOn: Boolean) {
+        if (!wantOn) {
+            mainViewModel.stopWireGuardTunnel()
+            return
+        }
+        val consentIntent = mainViewModel.prepareWireGuardVpnIntent(context)
+        if (consentIntent != null) {
+            vpnConsentLauncher.launch(consentIntent)
+        } else {
+            mainViewModel.startWireGuardTunnel()
+        }
     }
 
     fun triggerStartOptimization() {
@@ -325,12 +355,23 @@ private fun NetFastNavHost(
                             userProfile = userProfile,
                             preferences = preferences,
                             telemetry = telemetry,
+                            games = allGames,
+                            activeGame = activeGame,
+                            wireGuardProfile = wireGuardProfile,
+                            wireGuardState = wireGuardState,
                             onSelectGame = mainViewModel::setSelectedGame,
+                            onSelectGameItem = mainViewModel::selectGame,
+                            onAddCustomGame = mainViewModel::addCustomGame,
+                            onDeleteCustomGame = mainViewModel::deleteCustomGame,
                             onToggleGamingMode = mainViewModel::setGamingMode,
                             onSelectDnsPreset = mainViewModel::setDnsPreset,
-                            onRunGameProbe = { mainViewModel.measureNetworkDiagnostics(preferences.selectedGame) },
+                            onRunGameProbe = { mainViewModel.measureNetworkDiagnostics(activeGame) },
                             onRunDnsBenchmark = mainViewModel::runDnsBenchmarkOnly,
+                            onImportWireGuardConfig = mainViewModel::importWireGuardConfig,
+                            onClearWireGuardProfile = mainViewModel::clearWireGuardProfile,
+                            onToggleWireGuardTunnel = ::triggerToggleWireGuard,
                             onNavigateToPremium = { navigateTopLevel(ROUTE_PREMIUM) },
+                            onNavigateToBonus = { navigateTopLevel(ROUTE_BONUS) },
                         )
                     }
 
@@ -445,6 +486,7 @@ private fun NetFastNavHost(
                         val keys by sharedAdminViewModel.keys.collectAsStateWithLifecycle()
                         val lastKey by sharedAdminViewModel.lastGeneratedKey.collectAsStateWithLifecycle()
                         val adminBonusTasks by sharedAdminViewModel.bonusTasks.collectAsStateWithLifecycle()
+                        val adminGames by sharedAdminViewModel.adminGames.collectAsStateWithLifecycle()
                         val logs by sharedAdminViewModel.auditLogs.collectAsStateWithLifecycle()
                         val adminSettings by sharedAdminViewModel.appSettings.collectAsStateWithLifecycle()
                         val isBusy by sharedAdminViewModel.isBusy.collectAsStateWithLifecycle()
@@ -464,6 +506,7 @@ private fun NetFastNavHost(
                             keys = keys,
                             lastGeneratedKey = lastKey,
                             bonusTasks = adminBonusTasks,
+                            adminGames = adminGames,
                             auditLogs = logs,
                             appSettings = adminSettings,
                             isBusy = isBusy,
@@ -473,6 +516,8 @@ private fun NetFastNavHost(
                             onGenerateCustomDaysKey = sharedAdminViewModel::generateCustomDaysKey,
                             onSaveBonusTask = sharedAdminViewModel::saveBonusTask,
                             onDeleteBonusTask = sharedAdminViewModel::deleteBonusTask,
+                            onSaveAdminGame = sharedAdminViewModel::saveAdminGame,
+                            onDeleteAdminGame = sharedAdminViewModel::deleteAdminGame,
                             onActivateDirect = sharedAdminViewModel::activatePremiumDirectly,
                             onExtendUser = sharedAdminViewModel::extendPremium,
                             onRevokeUser = sharedAdminViewModel::revokePremium,

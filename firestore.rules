@@ -48,6 +48,16 @@ service cloud.firestore {
              data.updatedAt is timestamp;
     }
 
+    function isValidGameRoute(data) {
+      return data.title is string && data.title.size() >= 2 && data.title.size() <= 80 &&
+             data.probeHost is string && data.probeHost.size() >= 3 && data.probeHost.size() <= 120 &&
+             data.probePort is int && data.probePort >= 1 && data.probePort <= 65535 &&
+             (!('tip' in data) || (data.tip is string && data.tip.size() <= 250)) &&
+             data.source in ['ADMIN'] &&
+             data.createdAt is timestamp &&
+             data.updatedAt is timestamp;
+    }
+
     function isValidPremiumKey(data) {
       return data.keyHash is string && data.keyHash.size() >= 16 && data.keyHash.size() <= 128 &&
              data.keyPreview is string && data.keyPreview.size() >= 4 && data.keyPreview.size() <= 64 &&
@@ -106,6 +116,20 @@ service cloud.firestore {
                        incoming().keys().hasOnly(['platform', 'title', 'url', 'rewardKey', 'durationDays', 'active', 'createdAt', 'updatedAt']) &&
                        isValidBonusTask(incoming());
       allow delete: if isValidId(taskId);
+    }
+
+    // --- 2B. GAMING GAMES (Admin-published game targets visible to all users) ---
+    match /gaming_games/{gameId} {
+      allow get, list: if true;
+      allow create: if isValidId(gameId) &&
+                       incoming().keys().hasAll(['title', 'probeHost', 'probePort', 'source', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['title', 'probeHost', 'probePort', 'tip', 'source', 'createdAt', 'updatedAt']) &&
+                       isValidGameRoute(incoming());
+      allow update: if isValidId(gameId) &&
+                       incoming().keys().hasAll(['title', 'probeHost', 'probePort', 'source', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['title', 'probeHost', 'probePort', 'tip', 'source', 'createdAt', 'updatedAt']) &&
+                       isValidGameRoute(incoming());
+      allow delete: if isValidId(gameId);
     }
 
     // --- 3. PREMIUM KEYS (Single-use and Once-Per-User shared keys) ---

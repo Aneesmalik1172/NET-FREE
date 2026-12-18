@@ -25,6 +25,7 @@ import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.SportsEsports
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -61,6 +62,7 @@ import com.example.model.AppSettingsModel
 import com.example.model.BonusPlatform
 import com.example.model.BonusTaskItem
 import com.example.model.DashboardStatistics
+import com.example.model.GameRouteItem
 import com.example.model.PremiumKeyRecord
 import com.example.model.SubscriptionPlan
 import com.example.model.UserProfile
@@ -82,6 +84,7 @@ fun AdminDashboardScreen(
     keys: List<PremiumKeyRecord>,
     lastGeneratedKey: GeneratedKeyResult?,
     bonusTasks: List<BonusTaskItem> = emptyList(),
+    adminGames: List<GameRouteItem> = emptyList(),
     auditLogs: List<AdminAuditLog>,
     appSettings: AppSettingsModel,
     isBusy: Boolean,
@@ -91,6 +94,8 @@ fun AdminDashboardScreen(
     onGenerateCustomDaysKey: (Int) -> Unit = {},
     onSaveBonusTask: (BonusPlatform, String, String, String, Int) -> Unit = { _, _, _, _, _ -> },
     onDeleteBonusTask: (String) -> Unit = {},
+    onSaveAdminGame: (String, String, Int, String) -> Unit = { _, _, _, _ -> },
+    onDeleteAdminGame: (String) -> Unit = {},
     onActivateDirect: (String, SubscriptionPlan) -> Unit,
     onExtendUser: (String, SubscriptionPlan) -> Unit,
     onRevokeUser: (String) -> Unit,
@@ -101,7 +106,7 @@ fun AdminDashboardScreen(
     val ext = LocalNetFastColors.current
     val context = LocalContext.current
     var selectedTab by remember { mutableIntStateOf(0) }
-    val tabs = listOf("Overview", "Users", "Keys", "Bonus", "Settings")
+    val tabs = listOf("Overview", "Users", "Keys", "Bonus", "Games", "Settings")
 
     Scaffold(
         topBar = {
@@ -185,7 +190,13 @@ fun AdminDashboardScreen(
                     onSaveBonusTask = onSaveBonusTask,
                     onDeleteBonusTask = onDeleteBonusTask,
                 )
-                4 -> AdminSettingsTab(
+                4 -> AdminGamesTab(
+                    adminGames = adminGames,
+                    isBusy = isBusy,
+                    onSaveAdminGame = onSaveAdminGame,
+                    onDeleteAdminGame = onDeleteAdminGame,
+                )
+                5 -> AdminSettingsTab(
                     appSettings = appSettings,
                     isBusy = isBusy,
                     onSave = onSaveAppSettings,
@@ -731,6 +742,196 @@ private fun AdminBonusTab(
                             Icon(
                                 imageVector = Icons.Filled.Delete,
                                 contentDescription = "Delete bonus task",
+                                tint = ext.danger,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AdminGamesTab(
+    adminGames: List<GameRouteItem>,
+    isBusy: Boolean,
+    onSaveAdminGame: (String, String, Int, String) -> Unit,
+    onDeleteAdminGame: (String) -> Unit,
+) {
+    val ext = LocalNetFastColors.current
+    var gameTitle by remember { mutableStateOf("") }
+    var probeHost by remember { mutableStateOf("1.1.1.1") }
+    var probePortText by remember { mutableStateOf("443") }
+    var tip by remember { mutableStateOf("") }
+
+    val quickPresets = listOf(
+        Triple("Valorant Mobile", "1.1.1.1", "Use 5 GHz Wi-Fi & Singapore/ME DNS route"),
+        Triple("Mobile Legends", "8.8.8.8", "Lock 4G/5G and run DNS Optimize before ranked"),
+        Triple("Apex Legends Mobile", "1.0.0.1", "Disable background sync during matches"),
+        Triple("Genshin Impact", "9.9.9.9", "Prefer low-jitter fiber or 5 GHz Wi-Fi"),
+    )
+
+    LazyColumn(
+        modifier = Modifier.testTag("admin_games_list"),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        item {
+            GlassNavyCard(highlightBorder = true) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Filled.SportsEsports, contentDescription = null, tint = ext.accentBlue, modifier = Modifier.size(20.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("PUBLISH GAME PROFILE", style = MaterialTheme.typography.labelLarge, color = ext.accentBlue)
+                }
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = "Add new online games for all users. Published games appear automatically in everyone's Gaming Mode selector alongside PUBG Mobile.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    quickPresets.chunked(2).forEach { chunk ->
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            chunk.forEach { (presetTitle, presetHost, presetTip) ->
+                                FilterChip(
+                                    selected = gameTitle == presetTitle,
+                                    onClick = {
+                                        gameTitle = presetTitle
+                                        probeHost = presetHost
+                                        probePortText = "443"
+                                        tip = presetTip
+                                    },
+                                    label = { Text(presetTitle, style = MaterialTheme.typography.labelSmall) },
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = gameTitle,
+                    onValueChange = { gameTitle = it },
+                    label = { Text("Game Name") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("admin_game_title_input"),
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = probeHost,
+                        onValueChange = { probeHost = it },
+                        label = { Text("Probe Host / IP") },
+                        singleLine = true,
+                        textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = JetBrainsMonoFontFamily),
+                        modifier = Modifier
+                            .weight(1.7f)
+                            .testTag("admin_game_host_input"),
+                    )
+                    OutlinedTextField(
+                        value = probePortText,
+                        onValueChange = { v -> probePortText = v.filter { it.isDigit() }.take(5) },
+                        label = { Text("Port") },
+                        singleLine = true,
+                        textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = JetBrainsMonoFontFamily),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("admin_game_port_input"),
+                    )
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = tip,
+                    onValueChange = { tip = it },
+                    label = { Text("Connectivity Tip (optional)") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("admin_game_tip_input"),
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+                val port = probePortText.toIntOrNull()?.coerceIn(1, 65535) ?: 443
+                Button(
+                    onClick = {
+                        onSaveAdminGame(gameTitle, probeHost, port, tip)
+                        gameTitle = ""
+                        tip = ""
+                    },
+                    enabled = !isBusy && gameTitle.trim().length >= 2 && probeHost.trim().length >= 3,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("admin_game_save_button"),
+                    colors = ButtonDefaults.buttonColors(containerColor = ext.accentBlue),
+                ) {
+                    Text(
+                        text = if (isBusy) "PUBLISHING..." else "PUBLISH GAME TO ALL USERS",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            }
+        }
+
+        item {
+            Text(
+                text = "PUBLISHED ADMIN GAMES (${adminGames.size})",
+                style = MaterialTheme.typography.labelLarge,
+                color = ext.accentBlue,
+            )
+        }
+
+        if (adminGames.isEmpty()) {
+            item {
+                Text(
+                    text = "No extra admin games published yet. Built-in games remain available to all users.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        } else {
+            items(adminGames, key = { it.id }) { game ->
+                Surface(
+                    shape = MaterialTheme.shapes.medium,
+                    color = ext.cardBackground,
+                    border = BorderStroke(1.dp, ext.cardBorder),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = game.title,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Text(
+                                text = "${game.probeHost}:${game.probePort}",
+                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
+                                color = ext.accentBlue,
+                            )
+                            if (game.tip.isNotBlank()) {
+                                Text(
+                                    text = game.tip,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                        IconButton(
+                            onClick = { onDeleteAdminGame(game.id) },
+                            modifier = Modifier.testTag("admin_game_delete_${game.id}"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Delete,
+                                contentDescription = "Delete published game",
                                 tint = ext.danger,
                             )
                         }

@@ -10,6 +10,8 @@ import com.example.model.AppSettingsModel
 import com.example.model.BonusPlatform
 import com.example.model.BonusTaskItem
 import com.example.model.DashboardStatistics
+import com.example.model.GameRouteItem
+import com.example.model.GameSource
 import com.example.model.KeyRedemptionMode
 import com.example.model.PremiumKeyRecord
 import com.example.model.SubscriptionPlan
@@ -62,6 +64,9 @@ class AdminViewModel(
 
     private val _bonusTasks = MutableStateFlow<List<BonusTaskItem>>(localVaultStore.loadBonusTasks())
     val bonusTasks: StateFlow<List<BonusTaskItem>> = _bonusTasks.asStateFlow()
+
+    private val _adminGames = MutableStateFlow<List<GameRouteItem>>(localVaultStore.loadAdminGames())
+    val adminGames: StateFlow<List<GameRouteItem>> = _adminGames.asStateFlow()
 
     private val _auditLogs = MutableStateFlow<List<AdminAuditLog>>(emptyList())
     val auditLogs: StateFlow<List<AdminAuditLog>> = _auditLogs.asStateFlow()
@@ -174,6 +179,16 @@ class AdminViewModel(
                         .distinctBy { it.id.ifBlank { "${it.platform}_${it.url}_${it.rewardKey}" } }
                     localVaultStore.saveBonusTasks(merged)
                     _bonusTasks.value = merged
+                }
+        }
+        viewModelScope.launch {
+            repo.observeAdminGames()
+                .catch { handleStreamError(it) }
+                .collect { remoteGames ->
+                    val merged = (remoteGames + localVaultStore.loadAdminGames())
+                        .distinctBy { it.id.ifBlank { "${it.title}_${it.probeHost}_${it.probePort}" } }
+                    localVaultStore.saveAdminGames(merged)
+                    _adminGames.value = merged
                 }
         }
         viewModelScope.launch {
@@ -340,6 +355,51 @@ class AdminViewModel(
             repository?.deleteBonusTask(taskId)
             _isBusy.value = false
             _adminMessage.value = "Bonus task deleted."
+        }
+    }
+
+    fun saveAdminGame(
+        title: String,
+        probeHost: String,
+        probePort: Int,
+        tip: String = "",
+    ) {
+        val cleanTitle = title.trim()
+        val cleanHost = probeHost.trim()
+        if (cleanTitle.length < 2) {
+            _adminMessage.value = "Enter a game title (at least 2 characters)."
+            return
+        }
+        if (cleanHost.length < 3) {
+            _adminMessage.value = "Enter a valid probe host or IP address (e.g. 1.1.1.1)."
+            return
+        }
+        val safePort = probePort.coerceIn(1, 65535)
+        val game = GameRouteItem(
+            id = "admin_game_${System.currentTimeMillis()}",
+            title = cleanTitle.take(80),
+            probeHost = cleanHost.take(120),
+            probePort = safePort,
+            tip = tip.trim().take(250),
+            source = GameSource.ADMIN.code,
+            createdAt = Timestamp(Date()),
+        )
+        viewModelScope.launch {
+            _isBusy.value = true
+            _adminGames.value = localVaultStore.addOrUpdateAdminGame(game)
+            repository?.saveAdminGame(game)
+            _isBusy.value = false
+            _adminMessage.value = "Published '${game.title}' to all users' Gaming tab!"
+        }
+    }
+
+    fun deleteAdminGame(gameId: String) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            _adminGames.value = localVaultStore.deleteAdminGame(gameId)
+            repository?.deleteAdminGame(gameId)
+            _isBusy.value = false
+            _adminMessage.value = "Game removed from published list."
         }
     }
 
