@@ -16,14 +16,14 @@ object UserManualCatalog {
             titleEn = "1. Optimize & Boost + Live Monitoring",
             titleUr = "1۔ ون ٹیپ آپٹیمائز، بوسٹ اور لائیو مانیٹرنگ",
             stepsEn = listOf(
-                "Tap the large circular OPTIMIZE orb or 'Optimize & Boost' button on the Home screen to optimize your network and start live stability monitoring in one step.",
-                "NET FAST inspects your Wi-Fi or Cellular link, measures baseline Ping, Jitter, Loss, Download and Upload speeds, clears stale HTTP sockets, benchmarks DNS resolvers, and displays a genuine Before vs After Report.",
-                "After the boost sweep finishes, live Monitoring stays active with your fastest DNS profile and data traffic counter. Tap 'Stop' anytime on Home or inside the notification to end the session.",
+                "Tap the centered NET FAST logo on the Home screen to start optimization. An animated circle revolves around the logo while status changes from DISCONNECTED to OPTIMIZING and then CONNECTED.",
+                "Around the center logo, 5 small circular badges display live Download (top-left), Upload (top-right), Ping (bottom-left), Jitter (bottom-center), and Packet Loss (bottom-right) metrics.",
+                "After optimization completes, your connection stays monitored with the fastest DNS profile and a Before vs After Report. Tap the center logo again anytime to disconnect.",
             ),
             stepsUr = listOf(
-                "ہوم اسکرین پر موجود بڑے گول 'OPTIMIZE' بٹن یا 'Optimize & Boost' پر ٹیپ کریں تاکہ ایک ہی بٹن سے نیٹ ورک آپٹیمائزیشن اور لائیو مانیٹرنگ شروع ہو جائے۔",
-                "NET FAST آپ کے وائی فائی یا موبائل ڈیٹا کی جانچ کرتا ہے، پہلے کا پنگ، جٹر، پیکٹ لاس اور اسپیڈ ناپتا ہے، پرانے ساکٹ صاف کرتا ہے، تیز ترین DNS منتخب کرتا ہے اور حقیقی 'Before vs After Report' دکھاتا ہے۔",
-                "بوسٹ مکمل ہونے کے بعد لائیو مانیٹرنگ فعال رہتی ہے جسے آپ کسی بھی وقت ہوم اسکرین یا نوٹیفکیشن میں 'Stop' دبا کر بند کر سکتے ہیں۔",
+                "ہوم اسکرین کے بیچ میں موجود NET FAST لوگو پر ٹیپ کریں۔ لوگو کے گرد اینیمیٹڈ دائرہ گھومے گا اور اسٹیٹس DISCONNECTED سے OPTIMIZING اور پھر CONNECTED میں بدل جائے گا۔",
+                "لوگو کے اردگرد 5 چھوٹے گول بیجز میں ڈاؤن لوڈ (اوپر بائیں)، اپ لوڈ (اوپر دائیں)، پنگ (نیچے بائیں)، جٹر (نیچے بیچ) اور پیکٹ لاس (نیچے دائیں) نظر آتے ہیں۔",
+                "آپٹیمائزیشن مکمل ہونے پر تیز ترین DNS اور Before vs After رپورٹ کے ساتھ کنکشن مانیٹر رہتا ہے۔ بند کرنے کے لیے دوبارہ بیچ والے لوگو پر ٹیپ کریں۔",
             ),
         ),
         ManualSection(
@@ -46,13 +46,13 @@ object UserManualCatalog {
             titleEn = "4. PUBG, Custom Games & Optional WireGuard",
             titleUr = "4۔ PUBG، کسٹم گیمز اور آپشنل وائرگارڈ",
             stepsEn = listOf(
-                "Open the 'Gaming' tab from the bottom navigation bar or tap 'PUBG Gaming Mode' on the Home screen.",
+                "Open the 'Gaming' tab from the bottom navigation bar.",
                 "Choose PUBG Mobile, BGMI, Free Fire, COD Mobile, any Admin-published live game, or tap 'Add Game' to add your own custom online game server and port for latency testing.",
                 "Follow the Stability Recommendations card for Wi-Fi 5 GHz, signal lock, and background download tips. Default diagnostics never modify game files and are 100% anti-cheat safe.",
                 "Premium users can optionally scroll to 'Optional WireGuard Tunnel' inside Gaming Mode to import or paste a .conf profile and toggle WireGuard connectivity on or off.",
             ),
             stepsUr = listOf(
-                "نیچے نیویگیشن بار سے 'Gaming' ٹیب کھولیں یا ہوم اسکرین پر 'PUBG Gaming Mode' پر ٹیپ کریں۔",
+                "نیچے نیویگیشن بار سے 'Gaming' ٹیب کھولیں۔",
                 "PUBG Mobile، BGMI، Free Fire، COD Mobile یا ایڈمن کی جانب سے شائع کردہ کوئی بھی گیم منتخب کریں، یا 'Add Game' دبا کر اپنی مرضی کی آن لائن گیم اور سرور شامل کریں۔",
                 "وائی فائی 5 GHz، بہتر سگنل اور بیک گراؤنڈ ڈاؤن لوڈز روکنے کی ہدایات پر عمل کریں۔ ڈیفالٹ موڈ گیم فائلز میں کوئی تبدیلی نہیں کرتا اور اینٹی چیٹ کے لیے 100% محفوظ ہے۔",
                 "پریمیم صارفین گیمنگ ٹیب میں نیچے موجود 'Optional WireGuard Tunnel' کارڈ سے اپنی .conf فائل امپورٹ یا پیسٹ کر کے وائرگارڈ کنیکٹیویٹی آن یا آف کر سکتے ہیں۔",
@@ -63,14 +63,14 @@ object UserManualCatalog {
             titleEn = "5. Free Bonus Keys (Easy Social Tasks)",
             titleUr = "5۔ مفت بونس کیز (آسان سوشل ٹاسکس)",
             stepsEn = listOf(
-                "Open the 'Bonus' tab from the bottom navigation bar to view tasks posted by the owner (YouTube, Facebook, TikTok, Instagram, or WhatsApp).",
-                "Tap 'OPEN & COMPLETE TASK' on any card to visit the channel, page, or group and subscribe or follow.",
-                "Return to the Bonus tab to reveal your free reward key and tap 'CLAIM & UNLOCK PREMIUM' to activate your time-limited Premium access immediately.",
+                "Every new user receives a 7-Day Free Welcome Gift at the top of the 'Bonus' tab. Claim it right away to unlock full NET FAST Premium for 7 days.",
+                "Look for the small gift badge on the Bonus button whenever a welcome gift or new owner bonus task is waiting to be claimed.",
+                "Tap 'OPEN & COMPLETE TASK' on any social task (YouTube, Facebook, TikTok, Instagram, or WhatsApp), return to reveal your free reward key, and tap 'CLAIM & UNLOCK PREMIUM'.",
             ),
             stepsUr = listOf(
-                "نیچے نیویگیشن بار سے 'Bonus' ٹیب کھولیں تاکہ اونر کی طرف سے دیے گئے آسان ٹاسکس (YouTube، Facebook، TikTok، Instagram یا WhatsApp) دیکھ سکیں۔",
-                "کسی بھی ٹاسک پر 'OPEN & COMPLETE TASK' دبائیں اور متعلقہ چینل، پیج یا گروپ کو سبسکرائب یا فالو کریں۔",
-                "واپس Bonus ٹیب میں آئیں جہاں آپ کی مفت کی ظاہر ہو چکی ہوگی، اور محدود وقت کے لیے پریمیم ان لاک کرنے کے لیے 'CLAIM & UNLOCK PREMIUM' دبائیں۔",
+                "ہر نئے صارف کو 'Bonus' ٹیب کے اوپر 7 دن کا مفت ویلکم گفٹ ملتا ہے۔ اسے کلیم کر کے فوراً 7 دن کے لیے پریمیم ان لاک کریں۔",
+                "جب بھی کوئی ویلکم گفٹ یا نیا ایڈمن بونس ٹاسک موجود ہو تو نیچے Bonus بٹن کے اوپر چھوٹا گفٹ لوگو نظر آئے گا۔",
+                "کسی بھی سوشل ٹاسک پر 'OPEN & COMPLETE TASK' دبائیں، واپس آ کر مفت کی دیکھیں اور 'CLAIM & UNLOCK PREMIUM' پر ٹیپ کریں۔",
             ),
         ),
         ManualSection(
@@ -78,14 +78,14 @@ object UserManualCatalog {
             titleEn = "6. User ID, Trial Plans & Key Activation",
             titleUr = "6۔ یوزر آئی ڈی، پریمیم پلانز اور کی ایکٹیویشن",
             stepsEn = listOf(
-                "Your automatic NET FAST User ID (NETFAST-XXXXXXXXXXXX) is safely stored on your device and visible in Settings.",
-                "Open the 'Premium' tab to view affordable passes including the 3-Day Trial Plan (Rs 20) as well as 1 Week, 2 Weeks, 3 Weeks, 6 Weeks, and 1 Year plans.",
-                "Tap 'PURCHASE' on any plan and use the WhatsApp or Gmail logo button to send your pre-filled User ID request. Once you receive a 1-time NF-XXXX-XXXX-XXXX-XXXX key, enter it under the 'Activate Key' tab.",
+                "Your automatic NET FAST User ID (NETFAST-XXXXXXXXXXXX) is safely stored on your device and visible in Settings alongside the live Premium Countdown Timer (Years, Months, Days, Hours, Minutes, Seconds).",
+                "Open the 'Premium' tab to view plans starting from the 3-Day Trial Pass (Rs 20) up to 1 Year, and check your live remaining timer right next to Activate Key.",
+                "When your time-limited Premium expires, Optimization stops until renewed — tap WhatsApp or Gmail logo buttons inside the dialog to request a new key, or claim available Bonus gifts.",
             ),
             stepsUr = listOf(
-                "آپ کی خودکار یوزر آئی ڈی (NETFAST-XXXXXXXXXXXX) آپ کے فون میں محفوظ ہے اور سیٹنگز میں دیکھی جا سکتی ہے۔",
-                "'Premium' ٹیب میں آپ 3 دن کا ٹرائل پلان (20 روپے) یا 1 ہفتہ، 2 ہفتے، 3 ہفتے، 6 ہفتے اور 1 سال کا پلان دیکھ سکتے ہیں۔",
-                "کسی بھی پلان پر 'PURCHASE' دبائیں اور WhatsApp یا Gmail لوگو بٹن سے پیغام بھیجیں۔ کی (NF-XXXX-XXXX-XXXX-XXXX) ملنے کے بعد 'Activate Key' ٹیب میں جا کر ایکٹیویٹ کریں۔",
+                "آپ کی خودکار یوزر آئی ڈی (NETFAST-XXXXXXXXXXXX) سیٹنگز میں محفوظ ہے اور اسی کے ساتھ لائیو پریمیم ٹائمر (سال، مہینے، دن، گھنٹے، منٹ اور سیکنڈ) بھی دکھایا جاتا ہے۔",
+                "'Premium' ٹیب میں 3 دن کا ٹرائل پلان (20 روپے) سے 1 سال تک کے پلان دیکھیں اور 'Activate Key' کے پاس اپنا باقی وقت چیک کریں۔",
+                "اگر آپ کا پریمیم وقت ختم ہو جائے تو آپٹیمائزیشن کنیکٹ نہیں ہوگی اور آپ کے سامنے WhatsApp یا Gmail بٹن آئیں گے جن سے آپ نئی کی حاصل کر سکتے ہیں۔",
             ),
         ),
         ManualSection(

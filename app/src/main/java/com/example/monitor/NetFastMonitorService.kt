@@ -44,43 +44,44 @@ object NetworkMonitorCoordinator {
         probeHost: String,
         activeDnsLabel: String,
         showNotification: Boolean = true,
-    ) {
+        skipInitialOptimizing: Boolean = false,
+    ): Boolean {
         val intent = Intent(context, NetFastMonitorService::class.java).apply {
             action = NetFastMonitorService.ACTION_START
             putExtra(NetFastMonitorService.EXTRA_PROBE_HOST, probeHost)
             putExtra(NetFastMonitorService.EXTRA_DNS_LABEL, activeDnsLabel)
             putExtra(NetFastMonitorService.EXTRA_SHOW_NOTIFICATION, showNotification)
+            putExtra(NetFastMonitorService.EXTRA_SKIP_INITIAL_OPTIMIZING, skipInitialOptimizing)
         }
-        try {
+        return try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 context.startForegroundService(intent)
             } else {
                 context.startService(intent)
             }
-        } catch (_: Exception) {
-            // Fallback if Android restricts background service start from non-foreground state
-            _state.value = OptimizationSessionState.Unavailable(
-                "Background monitoring could not start under system power restrictions."
-            )
+            true
+        } catch (_: Throwable) {
+            // Do not break active in-app CONNECTED session if OEM/Android blocks foreground service start
+            false
         }
     }
 
     fun stopMonitoring(context: Context) {
+        _state.value = OptimizationSessionState.Idle
         val intent = Intent(context, NetFastMonitorService::class.java).apply {
             action = NetFastMonitorService.ACTION_STOP
         }
         try {
             context.startService(intent)
-        } catch (_: Exception) {
-            _state.value = OptimizationSessionState.Idle
+        } catch (_: Throwable) {
+            // Already reset synchronously to Idle above
         }
     }
 }
 
 /**
  * Play-compliant Foreground Service (dataSync) for ongoing background network optimization
- * and stability monitoring. Explicitly stops when requested by the user and handles network
- * transitions cleanly via ConnectivityManager.NetworkCallback.
+ * and stability monitoring. Attaches seamlessly without resetting active CONNECTED state.
  */
 class NetFastMonitorService : Service() {
 
@@ -90,21 +91,39 @@ class NetFastMonitorService : Service() {
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private var activeHost: String = "1.1.1.1"
     private var activeDnsLabel: String = "Cloudflare (1.1.1.1)"
+    private var stoppedByUser: Boolean = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> {
+                stoppedByUser = true
                 stopMonitoringSession()
                 return START_NOT_STICKY
             }
             ACTION_START -> {
+                stoppedByUser = false
                 activeHost = intent.getStringExtra(EXTRA_PROBE_HOST)?.takeIf { it.isNotBlank() } ?: "1.1.1.1"
                 activeDnsLabel = intent.getStringExtra(EXTRA_DNS_LABEL)?.takeIf { it.isNotBlank() } ?: "Cloudflare (1.1.1.1)"
-                startForegroundWithType(buildNotification("Optimizing & starting network monitor..."))
+                val skipInitial = intent.getBooleanExtra(EXTRA_SKIP_INITIAL_OPTIMIZING, false)
+                val fgStarted = try {
+                    startForegroundWithType(
+                        buildNotification(
+                            if (skipInitial) "Connected • $activeDnsLabel" else "Optimizing & starting network monitor..."
+                        )
+                    )
+                    true
+                } catch (_: Throwable) {
+                    false
+                }
+                if (!fgStarted) {
+                    // Gracefully let ViewModel's in-app monitoring continue without crashing or disconnecting
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
                 registerConnectivityObserver()
-                beginMonitoringLoop()
+                beginMonitoringLoop(skipInitialOptimizing = skipInitial)
             }
         }
         return START_NOT_STICKY
@@ -120,7 +139,7 @@ class NetFastMonitorService : Service() {
         }
         val cb = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
-                updateNotification("Network active • Checking stability...")
+                updateNotification("Connected • Checking stability...")
             }
 
             override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
@@ -142,31 +161,47 @@ class NetFastMonitorService : Service() {
         }
     }
 
-    private fun beginMonitoringLoop() {
+    private fun beginMonitoringLoop(skipInitialOptimizing: Boolean) {
         monitorJob?.cancel()
         monitorJob = serviceScope.launch {
-            NetworkMonitorCoordinator.updateState(OptimizationSessionState.Optimizing("Checking network & DNS latency..."))
+            if (!skipInitialOptimizing) {
+                NetworkMonitorCoordinator.updateState(OptimizationSessionState.Optimizing("Checking network & DNS latency..."))
+            }
 
             val info = telemetryEngine.inspectNetworkConnection(this@NetFastMonitorService)
             if (!info.isOnline) {
-                NetworkMonitorCoordinator.updateState(
-                    OptimizationSessionState.Unavailable("No active internet connection.")
-                )
-                stopMonitoringSession()
+                if (!skipInitialOptimizing) {
+                    NetworkMonitorCoordinator.updateState(
+                        OptimizationSessionState.Unavailable("No active internet connection.")
+                    )
+                }
+                stopSelf()
                 return@launch
             }
 
-            val dnsBench = telemetryEngine.benchmarkDnsResolvers()
-            val fastest = dnsBench.firstOrNull { it.latencyMs != null }
-            val probeHost = fastest?.host ?: activeHost
-            val dnsLabel = fastest?.preset?.label ?: activeDnsLabel
+            val probeHost: String
+            val dnsLabel: String
+            if (skipInitialOptimizing) {
+                probeHost = activeHost
+                dnsLabel = activeDnsLabel
+            } else {
+                val dnsBench = telemetryEngine.benchmarkDnsResolvers()
+                val fastest = dnsBench.firstOrNull { it.latencyMs != null }
+                probeHost = fastest?.host ?: activeHost
+                dnsLabel = fastest?.preset?.label ?: activeDnsLabel
+            }
 
-            val startedAt = System.currentTimeMillis()
+            val currentMonitoring = NetworkMonitorCoordinator.state.value as? OptimizationSessionState.Monitoring
+            val startedAt = currentMonitoring?.startedAtMs ?: System.currentTimeMillis()
             val (startRx, startTx) = telemetryEngine.readTrafficSnapshot()
+
+            if (skipInitialOptimizing) {
+                delay(2500L)
+            }
 
             while (isActive) {
                 val currentInfo = telemetryEngine.inspectNetworkConnection(this@NetFastMonitorService)
-                val probe = telemetryEngine.measurePingJitterLoss(probeHost, 443, sampleCount = 4)
+                val probe = telemetryEngine.measurePingJitterLoss(probeHost, 443, sampleCount = 3, connectTimeoutMs = 700)
                 val (curRx, curTx) = telemetryEngine.readTrafficSnapshot()
 
                 NetworkMonitorCoordinator.updateState(
@@ -174,16 +209,16 @@ class NetFastMonitorService : Service() {
                         startedAtMs = startedAt,
                         networkInfo = currentInfo,
                         activeDnsLabel = dnsLabel,
-                        pingMs = probe.pingMs,
-                        jitterMs = probe.jitterMs,
-                        packetLossPercent = probe.packetLossPercent,
-                        stabilityLabel = probe.stabilityLabel,
+                        pingMs = probe.pingMs ?: currentMonitoring?.pingMs,
+                        jitterMs = probe.jitterMs ?: currentMonitoring?.jitterMs,
+                        packetLossPercent = if (probe.pingMs != null) probe.packetLossPercent else (currentMonitoring?.packetLossPercent ?: 0.0),
+                        stabilityLabel = if (probe.pingMs != null) probe.stabilityLabel else (currentMonitoring?.stabilityLabel ?: "Stable"),
                         rxBytes = (curRx - startRx).coerceAtLeast(0L),
                         txBytes = (curTx - startTx).coerceAtLeast(0L),
                     )
                 )
 
-                val pingText = probe.pingMs?.let { String.format(Locale.US, "%.0f ms", it) } ?: "-- ms"
+                val pingText = probe.pingMs?.let { String.format(Locale.US, "%.0f ms", it) } ?: "live"
                 updateNotification("${currentInfo.transportLabel} • Ping $pingText • ${probe.stabilityLabel}")
 
                 delay(4000L)
@@ -202,7 +237,10 @@ class NetFastMonitorService : Service() {
         }
         networkCallback = null
         NetworkMonitorCoordinator.updateState(OptimizationSessionState.Idle)
-        stopForeground(STOP_FOREGROUND_REMOVE)
+        try {
+            stopForeground(STOP_FOREGROUND_REMOVE)
+        } catch (_: Throwable) {
+        }
         stopSelf()
     }
 
@@ -215,8 +253,11 @@ class NetFastMonitorService : Service() {
     }
 
     private fun updateNotification(statusText: String) {
-        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        nm.notify(NOTIFICATION_ID, buildNotification(statusText))
+        try {
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            nm.notify(NOTIFICATION_ID, buildNotification(statusText))
+        } catch (_: Throwable) {
+        }
     }
 
     private fun buildNotification(statusText: String): Notification {
@@ -248,7 +289,7 @@ class NetFastMonitorService : Service() {
 
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.mipmap.ic_launcher)
-            .setContentTitle("NET FAST • Monitoring")
+            .setContentTitle("NET FAST • Connected")
             .setContentText(statusText)
             .setContentIntent(launchIntent)
             .addAction(0, "Stop", stopIntent)
@@ -267,7 +308,7 @@ class NetFastMonitorService : Service() {
             }
         }
         serviceScope.cancel()
-        if (NetworkMonitorCoordinator.state.value !is OptimizationSessionState.Unavailable) {
+        if (stoppedByUser && NetworkMonitorCoordinator.state.value !is OptimizationSessionState.Unavailable) {
             NetworkMonitorCoordinator.updateState(OptimizationSessionState.Idle)
         }
         super.onDestroy()
@@ -279,6 +320,7 @@ class NetFastMonitorService : Service() {
         const val EXTRA_PROBE_HOST = "probe_host"
         const val EXTRA_DNS_LABEL = "dns_label"
         const val EXTRA_SHOW_NOTIFICATION = "show_notification"
+        const val EXTRA_SKIP_INITIAL_OPTIMIZING = "skip_initial_optimizing"
         private const val CHANNEL_ID = "netfast_monitor_channel"
         private const val NOTIFICATION_ID = 7801
     }

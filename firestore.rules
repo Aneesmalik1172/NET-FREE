@@ -32,9 +32,9 @@ service cloud.firestore {
              isValidPlan(data.activePlan) &&
              data.createdAt is timestamp &&
              data.updatedAt is timestamp &&
-             (!('recoveryEmail' in data) || (data.recoveryEmail is string && data.recoveryEmail.size() <= 160)) &&
-             (!('subscriptionStart' in data) || data.subscriptionStart is timestamp) &&
-             (!('subscriptionExpiry' in data) || data.subscriptionExpiry is timestamp);
+             (!('recoveryEmail' in data) || data.recoveryEmail == null || (data.recoveryEmail is string && data.recoveryEmail.size() <= 160)) &&
+             (!('subscriptionStart' in data) || data.subscriptionStart == null || data.subscriptionStart is timestamp) &&
+             (!('subscriptionExpiry' in data) || data.subscriptionExpiry == null || data.subscriptionExpiry is timestamp);
     }
 
     function isValidBonusTask(data) {
@@ -52,7 +52,7 @@ service cloud.firestore {
       return data.title is string && data.title.size() >= 2 && data.title.size() <= 80 &&
              data.probeHost is string && data.probeHost.size() >= 3 && data.probeHost.size() <= 120 &&
              data.probePort is int && data.probePort >= 1 && data.probePort <= 65535 &&
-             (!('tip' in data) || (data.tip is string && data.tip.size() <= 250)) &&
+             (!('tip' in data) || data.tip == null || (data.tip is string && data.tip.size() <= 250)) &&
              data.source in ['ADMIN'] &&
              data.createdAt is timestamp &&
              data.updatedAt is timestamp;
@@ -76,7 +76,11 @@ service cloud.firestore {
              data.planPrices is map &&
              data.updatedAt is timestamp &&
              (!('announcement' in data) || (data.announcement is string && data.announcement.size() <= 400)) &&
-             (!('cloudFunctionsBaseUrl' in data) || (data.cloudFunctionsBaseUrl is string && data.cloudFunctionsBaseUrl.size() <= 250));
+             (!('cloudFunctionsBaseUrl' in data) || (data.cloudFunctionsBaseUrl is string && data.cloudFunctionsBaseUrl.size() <= 250)) &&
+             (!('updatePopupEnabled' in data) || data.updatePopupEnabled is bool) &&
+             (!('updatePopupMessage' in data) || (data.updatePopupMessage is string && data.updatePopupMessage.size() <= 1200)) &&
+             (!('updatePopupUrl' in data) || (data.updatePopupUrl is string && data.updatePopupUrl.size() <= 600)) &&
+             (!('updatePopupUpdatedAtMs' in data) || data.updatePopupUpdatedAtMs is int);
     }
 
     // --- 1. USERS COLLECTION ---
@@ -172,10 +176,10 @@ service cloud.firestore {
       allow get: if true;
       allow list: if false;
       allow create: if incoming().keys().hasAll(['ownerName', 'ownerTitle', 'maintenanceMode', 'planPrices', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['ownerName', 'ownerTitle', 'announcement', 'maintenanceMode', 'planPrices', 'cloudFunctionsBaseUrl', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['ownerName', 'ownerTitle', 'announcement', 'maintenanceMode', 'planPrices', 'cloudFunctionsBaseUrl', 'updatePopupEnabled', 'updatePopupMessage', 'updatePopupUrl', 'updatePopupUpdatedAtMs', 'updatedAt']) &&
                        isValidAppSettings(incoming());
       allow update: if isValidAppSettings(incoming()) &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['ownerName', 'ownerTitle', 'announcement', 'maintenanceMode', 'planPrices', 'cloudFunctionsBaseUrl', 'updatedAt']);
+                       incoming().diff(existing()).affectedKeys().hasOnly(['ownerName', 'ownerTitle', 'announcement', 'maintenanceMode', 'planPrices', 'cloudFunctionsBaseUrl', 'updatePopupEnabled', 'updatePopupMessage', 'updatePopupUrl', 'updatePopupUpdatedAtMs', 'updatedAt']);
       allow delete: if false;
     }
 

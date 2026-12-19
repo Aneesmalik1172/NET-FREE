@@ -20,16 +20,21 @@ import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SportsEsports
 import androidx.compose.material.icons.filled.WorkspacePremium
+import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.foundation.layout.Column
+import androidx.compose.ui.unit.sp
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -62,6 +67,7 @@ import com.example.network.NetworkTelemetryEngine
 import com.example.security.IdentityManager
 import com.example.security.LocalVaultStore
 import com.example.security.UserPreferencesStore
+import com.example.ui.components.AppUpdatePopupDialog
 import com.example.ui.screens.AboutScreen
 import com.example.ui.screens.AdminDashboardScreen
 import com.example.ui.screens.AdminLoginScreen
@@ -101,6 +107,8 @@ fun NetFastApp(isExpandedWidth: Boolean = false) {
                     com.google.firebase.firestore.FirebaseFirestore.getInstance(
                         app.getString(R.string.firestore_database_id)
                     )
+                }.onFailure { err ->
+                    android.util.Log.e("NetFastInit", "Firestore initialization failed: ${err.message}", err)
                 }.getOrNull()
                 val repo = db?.let { NetFastRepository(it) }
                 val api = BackendApiClient()
@@ -125,14 +133,15 @@ fun NetFastApp(isExpandedWidth: Boolean = false) {
             NetFastNavHost(
                 mainViewModel = mainViewModel,
                 isExpandedWidth = isExpandedWidth,
+                showSplash = showSplash,
             )
             AnimatedVisibility(
                 visible = showSplash,
-                enter = fadeIn(animationSpec = tween(250)),
-                exit = fadeOut(animationSpec = tween(450)),
+                enter = fadeIn(animationSpec = tween(220)),
+                exit = fadeOut(animationSpec = tween(380)),
             ) {
                 StartupSplashScreen(
-                    durationMs = 3000L,
+                    durationMs = 1450L,
                     onFinished = { showSplash = false },
                 )
             }
@@ -144,6 +153,7 @@ fun NetFastApp(isExpandedWidth: Boolean = false) {
 private fun NetFastNavHost(
     mainViewModel: NetFastMainViewModel,
     isExpandedWidth: Boolean,
+    showSplash: Boolean,
 ) {
     val context = LocalContext.current
     val navController = rememberNavController()
@@ -159,12 +169,18 @@ private fun NetFastNavHost(
     val bonusTasks by mainViewModel.bonusTasks.collectAsStateWithLifecycle()
     val visitedBonusIds by mainViewModel.visitedBonusTaskIds.collectAsStateWithLifecycle()
     val claimedBonusIds by mainViewModel.claimedBonusTaskIds.collectAsStateWithLifecycle()
+    val welcomeGiftClaimed by mainViewModel.welcomeGiftClaimed.collectAsStateWithLifecycle()
+    val hasUnclaimedBonusGift by mainViewModel.hasUnclaimedBonusGift.collectAsStateWithLifecycle()
+    val showPremiumExpiredDialog by mainViewModel.showPremiumExpiredDialog.collectAsStateWithLifecycle()
     val allGames by mainViewModel.allGames.collectAsStateWithLifecycle()
     val activeGame by mainViewModel.activeGame.collectAsStateWithLifecycle()
     val wireGuardProfile by mainViewModel.wireGuardProfile.collectAsStateWithLifecycle()
     val wireGuardState by mainViewModel.wireGuardState.collectAsStateWithLifecycle()
     val isRedeeming by mainViewModel.keyRedemptionBusy.collectAsStateWithLifecycle()
     val bannerMessage by mainViewModel.uiBannerMessage.collectAsStateWithLifecycle()
+
+    var dismissedUpdatePopup by remember { mutableStateOf(false) }
+    var dismissedPopupTimestamp by remember { mutableStateOf(0L) }
 
     LaunchedEffect(bannerMessage) {
         bannerMessage?.let {
@@ -173,10 +189,28 @@ private fun NetFastNavHost(
         }
     }
 
+    val shouldShowUpdatePopup = !showSplash &&
+        appSettings.hasActiveUpdatePopup &&
+        (!dismissedUpdatePopup || appSettings.updatePopupUpdatedAtMs > dismissedPopupTimestamp)
+
+    if (shouldShowUpdatePopup) {
+        AppUpdatePopupDialog(
+            message = appSettings.updatePopupMessage,
+            updateUrl = appSettings.updatePopupUrl,
+            onLater = {
+                dismissedUpdatePopup = true
+                dismissedPopupTimestamp = appSettings.updatePopupUpdatedAtMs
+            },
+            onLinkUnavailable = { msg ->
+                scope.launch { snackbarHostState.showSnackbar(msg) }
+            },
+        )
+    }
+
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
     ) {
-        mainViewModel.startOptimizationSession(context)
+        // Optimization already started smoothly — permission only upgrades background notification visibility
     }
 
     val vpnConsentLauncher = rememberLauncherForActivityResult(
@@ -205,7 +239,10 @@ private fun NetFastNavHost(
     }
 
     fun triggerStartOptimization() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+        // Connect IMMEDIATELY with zero blocking behind runtime permission popups
+        mainViewModel.startOptimizationSession(context)
+        if (userProfile.isCurrentlyPremium &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             preferences.backgroundMonitoringEnabled &&
             preferences.notificationsEnabled
         ) {
@@ -214,11 +251,9 @@ private fun NetFastNavHost(
                 Manifest.permission.POST_NOTIFICATIONS,
             ) == PackageManager.PERMISSION_GRANTED
             if (!granted) {
-                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                return
+                runCatching { notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) }
             }
         }
-        mainViewModel.startOptimizationSession(context)
     }
 
     val backStackEntry by navController.currentBackStackEntryAsState()
@@ -252,26 +287,56 @@ private fun NetFastNavHost(
         containerColor = MaterialTheme.colorScheme.background,
         bottomBar = {
             if (showBottomNav && !isExpandedWidth) {
-                NavigationBar(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    tonalElevation = 2.dp,
-                ) {
-                    navItems.forEach { (route, label, icon) ->
-                        NavigationBarItem(
-                            selected = currentRoute == route,
-                            onClick = { navigateTopLevel(route) },
-                            icon = { Icon(icon, contentDescription = label) },
-                            label = {
-                                Text(
-                                    text = label,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            },
-                            modifier = Modifier.testTag("nav_$route"),
-                        )
+                Column {
+                    HorizontalDivider(
+                        thickness = 0.75.dp,
+                        color = MaterialTheme.colorScheme.outline.copy(alpha = 0.75f),
+                    )
+                    NavigationBar(
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        tonalElevation = 0.dp,
+                    ) {
+                        navItems.forEach { (route, label, icon) ->
+                            val isSelected = currentRoute == route
+                            NavigationBarItem(
+                                selected = isSelected,
+                                onClick = { navigateTopLevel(route) },
+                                colors = NavigationBarItemDefaults.colors(
+                                    selectedIconColor = MaterialTheme.colorScheme.primary,
+                                    selectedTextColor = MaterialTheme.colorScheme.primary,
+                                    indicatorColor = MaterialTheme.colorScheme.primary.copy(alpha = if (preferences.darkTheme) 0.22f else 0.12f),
+                                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                ),
+                                icon = {
+                                    if (route == ROUTE_BONUS && hasUnclaimedBonusGift) {
+                                        BadgedBox(
+                                            badge = {
+                                                Text(
+                                                    text = "🎁",
+                                                    fontSize = 11.sp,
+                                                    modifier = Modifier.testTag("bonus_nav_gift_badge"),
+                                                )
+                                            },
+                                        ) {
+                                            Icon(icon, contentDescription = label)
+                                        }
+                                    } else {
+                                        Icon(icon, contentDescription = label)
+                                    }
+                                },
+                                label = {
+                                    Text(
+                                        text = label,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                },
+                                modifier = Modifier.testTag("nav_$route"),
+                            )
+                        }
                     }
                 }
             }
@@ -288,7 +353,23 @@ private fun NetFastNavHost(
                         NavigationRailItem(
                             selected = currentRoute == route,
                             onClick = { navigateTopLevel(route) },
-                            icon = { Icon(icon, contentDescription = label) },
+                            icon = {
+                                if (route == ROUTE_BONUS && hasUnclaimedBonusGift) {
+                                    BadgedBox(
+                                        badge = {
+                                            Text(
+                                                text = "🎁",
+                                                fontSize = 11.sp,
+                                                modifier = Modifier.testTag("bonus_rail_gift_badge"),
+                                            )
+                                        },
+                                    ) {
+                                        Icon(icon, contentDescription = label)
+                                    }
+                                } else {
+                                    Icon(icon, contentDescription = label)
+                                }
+                            },
                             label = { Text(label) },
                             modifier = Modifier.testTag("nav_rail_$route"),
                         )
@@ -305,6 +386,8 @@ private fun NetFastNavHost(
                             com.google.firebase.firestore.FirebaseFirestore.getInstance(
                                 app.getString(R.string.firestore_database_id)
                             )
+                        }.onFailure { err ->
+                            android.util.Log.e("NetFastInit", "Admin Firestore initialization failed: ${err.message}", err)
                         }.getOrNull()
                         val api = BackendApiClient().apply {
                             if (appSettings.cloudFunctionsBaseUrl.isNotBlank()) {
@@ -328,6 +411,10 @@ private fun NetFastNavHost(
                 NavHost(
                     navController = navController,
                     startDestination = ROUTE_DASHBOARD,
+                    enterTransition = { fadeIn(animationSpec = tween(200)) },
+                    exitTransition = { fadeOut(animationSpec = tween(150)) },
+                    popEnterTransition = { fadeIn(animationSpec = tween(200)) },
+                    popExitTransition = { fadeOut(animationSpec = tween(150)) },
                 ) {
                     composable(ROUTE_DASHBOARD) {
                         DashboardScreen(
@@ -346,7 +433,14 @@ private fun NetFastNavHost(
                             onRunSpeedTest = mainViewModel::runSpeedTest,
                             onNavigateToGaming = { navigateTopLevel(ROUTE_GAMING) },
                             onNavigateToPremium = { navigateTopLevel(ROUTE_PREMIUM) },
+                            onNavigateToBonus = { navigateTopLevel(ROUTE_BONUS) },
                             onNavigateToSettings = { navigateTopLevel(ROUTE_SETTINGS) },
+                            welcomeGiftClaimed = welcomeGiftClaimed,
+                            showPremiumExpiredDialog = showPremiumExpiredDialog,
+                            onDismissPremiumExpiredDialog = mainViewModel::dismissPremiumExpiredDialog,
+                            onContactUnavailable = { msg ->
+                                scope.launch { snackbarHostState.showSnackbar(msg) }
+                            },
                         )
                     }
 
@@ -384,6 +478,8 @@ private fun NetFastNavHost(
                             bonusTasks = bonusTasks,
                             visitedTaskIds = visitedBonusIds,
                             claimedTaskIds = claimedBonusIds,
+                            welcomeGiftClaimed = welcomeGiftClaimed,
+                            onClaimWelcomeGift = mainViewModel::claimWelcomeGift,
                             onVisitTask = mainViewModel::markBonusTaskVisited,
                             onClaimTask = mainViewModel::claimBonusTaskReward,
                             onKeyCopied = {
@@ -436,6 +532,8 @@ private fun NetFastNavHost(
                             onUserIdCopied = {
                                 scope.launch { snackbarHostState.showSnackbar("User ID copied to clipboard") }
                             },
+                            onNavigateToBonus = { navigateTopLevel(ROUTE_BONUS) },
+                            onNavigateToPremium = { navigateTopLevel(ROUTE_PREMIUM) },
                         )
                     }
 
@@ -491,6 +589,10 @@ private fun NetFastNavHost(
                         val adminSettings by sharedAdminViewModel.appSettings.collectAsStateWithLifecycle()
                         val isBusy by sharedAdminViewModel.isBusy.collectAsStateWithLifecycle()
                         val adminMsg by sharedAdminViewModel.adminMessage.collectAsStateWithLifecycle()
+                        val unsyncedKeyHashes by sharedAdminViewModel.unsyncedKeyHashes.collectAsStateWithLifecycle()
+                        val unsyncedBonusIds by sharedAdminViewModel.unsyncedBonusIds.collectAsStateWithLifecycle()
+                        val unsyncedUpdatePopup by sharedAdminViewModel.unsyncedUpdatePopup.collectAsStateWithLifecycle()
+                        val cloudConnected by sharedAdminViewModel.cloudConnected.collectAsStateWithLifecycle()
 
                         DisposableEffect(Unit) {
                             onDispose {
@@ -511,6 +613,11 @@ private fun NetFastNavHost(
                             appSettings = adminSettings,
                             isBusy = isBusy,
                             adminMessage = adminMsg,
+                            unsyncedKeyHashes = unsyncedKeyHashes,
+                            unsyncedBonusIds = unsyncedBonusIds,
+                            unsyncedUpdatePopup = unsyncedUpdatePopup,
+                            cloudConnected = cloudConnected,
+                            onRetryCloudSync = { sharedAdminViewModel.retryPendingCloudSync(silent = false) },
                             onSearchUsersChange = sharedAdminViewModel::setUserSearchQuery,
                             onGenerateKey = sharedAdminViewModel::generateKey,
                             onGenerateCustomDaysKey = sharedAdminViewModel::generateCustomDaysKey,
@@ -518,6 +625,7 @@ private fun NetFastNavHost(
                             onDeleteBonusTask = sharedAdminViewModel::deleteBonusTask,
                             onSaveAdminGame = sharedAdminViewModel::saveAdminGame,
                             onDeleteAdminGame = sharedAdminViewModel::deleteAdminGame,
+                            onSaveUpdatePopup = sharedAdminViewModel::saveUpdatePopup,
                             onActivateDirect = sharedAdminViewModel::activatePremiumDirectly,
                             onExtendUser = sharedAdminViewModel::extendPremium,
                             onRevokeUser = sharedAdminViewModel::revokePremium,

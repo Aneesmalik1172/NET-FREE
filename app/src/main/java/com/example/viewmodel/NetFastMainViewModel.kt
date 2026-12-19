@@ -60,7 +60,16 @@ class NetFastMainViewModel(
     private val _userProfile = MutableStateFlow(localVaultStore.loadUserProfile(guestUserId))
     val userProfile: StateFlow<UserProfile> = _userProfile.asStateFlow()
 
-    private val _appSettings = MutableStateFlow(AppSettingsModel())
+    private val _appSettings = MutableStateFlow(
+        localVaultStore.loadUpdatePopupCache()?.let { cached ->
+            AppSettingsModel(
+                updatePopupEnabled = cached.enabled,
+                updatePopupMessage = cached.message,
+                updatePopupUrl = cached.url,
+                updatePopupUpdatedAtMs = cached.updatedAtMs,
+            )
+        } ?: AppSettingsModel()
+    )
     val appSettings: StateFlow<AppSettingsModel> = _appSettings.asStateFlow()
 
     private val _subscriptionHistory = MutableStateFlow<List<SubscriptionHistoryItem>>(localVaultStore.loadHistory())
@@ -74,6 +83,20 @@ class NetFastMainViewModel(
 
     private val _claimedBonusTaskIds = MutableStateFlow<Set<String>>(localVaultStore.loadClaimedBonusIds())
     val claimedBonusTaskIds: StateFlow<Set<String>> = _claimedBonusTaskIds.asStateFlow()
+
+    private val _welcomeGiftClaimed = MutableStateFlow(localVaultStore.hasClaimedWelcomeGift())
+    val welcomeGiftClaimed: StateFlow<Boolean> = _welcomeGiftClaimed.asStateFlow()
+
+    val hasUnclaimedBonusGift: StateFlow<Boolean> = kotlinx.coroutines.flow.combine(
+        _welcomeGiftClaimed,
+        _bonusTasks,
+        _claimedBonusTaskIds,
+    ) { giftClaimed, tasks, claimedIds ->
+        !giftClaimed || tasks.any { it.active && it.id !in claimedIds }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), !localVaultStore.hasClaimedWelcomeGift())
+
+    private val _showPremiumExpiredDialog = MutableStateFlow(false)
+    val showPremiumExpiredDialog: StateFlow<Boolean> = _showPremiumExpiredDialog.asStateFlow()
 
     private val _adminGames = MutableStateFlow<List<GameRouteItem>>(localVaultStore.loadAdminGames())
     val adminGames: StateFlow<List<GameRouteItem>> = _adminGames.asStateFlow()
@@ -120,6 +143,7 @@ class NetFastMainViewModel(
     val uiBannerMessage: StateFlow<String?> = _uiBannerMessage.asStateFlow()
 
     private var activeBoostJob: Job? = null
+    private var inAppMonitorJob: Job? = null
     private var wireGuardStatsJob: Job? = null
 
     init {
@@ -160,34 +184,71 @@ class NetFastMainViewModel(
         }
 
         viewModelScope.launch {
-            repo.observeAppSettings()
+            repo.observeAppSettingsWithMeta()
                 .catch { error ->
                     val fsErr = generateSequence(error) { it.cause }
                         .filterIsInstance<FirebaseFirestoreException>()
                         .firstOrNull()
                     if (fsErr == null && error is CancellationException) throw error
                 }
-                .collect { settings ->
-                    _appSettings.value = settings
-                    if (settings.cloudFunctionsBaseUrl.isNotBlank()) {
-                        backendApiClient?.dynamicBaseUrl = settings.cloudFunctionsBaseUrl
+                .collect { snapshot ->
+                    val remote = snapshot.value
+                    val cached = localVaultStore.loadUpdatePopupCache()
+                    val pendingPopup = localVaultStore.isUpdatePopupSyncPending()
+                    val merged = when {
+                        pendingPopup && cached != null -> remote.copy(
+                            updatePopupEnabled = cached.enabled,
+                            updatePopupMessage = cached.message,
+                            updatePopupUrl = cached.url,
+                            updatePopupUpdatedAtMs = cached.updatedAtMs,
+                        )
+                        snapshot.isFromCache && cached != null && cached.updatedAtMs > remote.updatePopupUpdatedAtMs -> remote.copy(
+                            updatePopupEnabled = cached.enabled,
+                            updatePopupMessage = cached.message,
+                            updatePopupUrl = cached.url,
+                            updatePopupUpdatedAtMs = cached.updatedAtMs,
+                        )
+                        else -> {
+                            if (!snapshot.isFromCache) {
+                                localVaultStore.saveUpdatePopupCache(
+                                    enabled = remote.updatePopupEnabled,
+                                    message = remote.updatePopupMessage,
+                                    url = remote.updatePopupUrl,
+                                    updatedAtMs = remote.updatePopupUpdatedAtMs,
+                                )
+                            }
+                            remote
+                        }
+                    }
+                    _appSettings.value = merged
+                    if (merged.cloudFunctionsBaseUrl.isNotBlank()) {
+                        backendApiClient?.dynamicBaseUrl = merged.cloudFunctionsBaseUrl
                     }
                 }
         }
 
         viewModelScope.launch {
-            repo.observeBonusTasks()
+            repo.observeBonusTasksWithMeta()
                 .catch { error ->
                     val fsErr = generateSequence(error) { it.cause }
                         .filterIsInstance<FirebaseFirestoreException>()
                         .firstOrNull()
                     if (fsErr == null && error is CancellationException) throw error
+                    android.util.Log.e("NetFastSync", "Bonus sync error: ${(fsErr ?: error).message}")
                 }
-                .collect { remoteTasks ->
+                .collect { snapshot ->
                     val localTasks = localVaultStore.loadBonusTasks()
-                    val merged = (remoteTasks + localTasks)
-                        .distinctBy { it.id.ifBlank { "${it.platform}_${it.url}_${it.rewardKey}" } }
-                        .filter { it.active }
+                    val pendingIds = localVaultStore.loadUnsyncedBonusIds()
+                    val merged = if (snapshot.isFromCache) {
+                        (snapshot.items + localTasks)
+                            .distinctBy { it.id.ifBlank { "${it.platform}_${it.url}_${it.rewardKey}" } }
+                            .filter { it.active }
+                    } else {
+                        val pendingLocal = localTasks.filter { it.id in pendingIds && it.active }
+                        (snapshot.items + pendingLocal)
+                            .distinctBy { it.id.ifBlank { "${it.platform}_${it.url}_${it.rewardKey}" } }
+                            .filter { it.active }
+                    }
                     localVaultStore.saveBonusTasks(merged)
                     _bonusTasks.value = merged
                 }
@@ -229,6 +290,8 @@ class NetFastMainViewModel(
     fun refreshLocalState() {
         _userProfile.value = localVaultStore.loadUserProfile(guestUserId)
         _subscriptionHistory.value = localVaultStore.loadHistory()
+        _welcomeGiftClaimed.value = localVaultStore.hasClaimedWelcomeGift()
+        _claimedBonusTaskIds.value = localVaultStore.loadClaimedBonusIds()
         val localTasks = localVaultStore.loadBonusTasks()
         val merged = (_bonusTasks.value + localTasks)
             .distinctBy { it.id.ifBlank { "${it.platform}_${it.url}_${it.rewardKey}" } }
@@ -240,18 +303,29 @@ class NetFastMainViewModel(
             .distinctBy { it.id.ifBlank { "${it.title}_${it.probeHost}_${it.probePort}" } }
         _userCustomGames.value = localVaultStore.loadCustomGames()
         _wireGuardProfile.value = localVaultStore.loadWireGuardProfile()
+        localVaultStore.loadUpdatePopupCache()?.let { cached ->
+            val cur = _appSettings.value
+            if (cached.updatedAtMs >= cur.updatePopupUpdatedAtMs) {
+                _appSettings.value = cur.copy(
+                    updatePopupEnabled = cached.enabled,
+                    updatePopupMessage = cached.message,
+                    updatePopupUrl = cached.url,
+                    updatePopupUpdatedAtMs = cached.updatedAtMs,
+                )
+            }
+        }
     }
 
     private fun startLiveTrafficAndConnectivityMonitor() {
         viewModelScope.launch {
             var (prevRx, prevTx) = telemetryEngine.readTrafficSnapshot()
             while (isActive) {
-                delay(1000L)
+                delay(2000L)
                 val netInfo = telemetryEngine.inspectNetworkConnection(appContext)
                 if (!_telemetry.value.isSpeedTesting && !_telemetry.value.isOptimizing) {
                     val (curRx, curTx) = telemetryEngine.readTrafficSnapshot()
-                    val dlMbps = ((curRx - prevRx).coerceAtLeast(0L) * 8.0) / 1_000_000.0
-                    val ulMbps = ((curTx - prevTx).coerceAtLeast(0L) * 8.0) / 1_000_000.0
+                    val dlMbps = ((curRx - prevRx).coerceAtLeast(0L) * 8.0) / 2_000_000.0
+                    val ulMbps = ((curTx - prevTx).coerceAtLeast(0L) * 8.0) / 2_000_000.0
                     prevRx = curRx
                     prevTx = curTx
                     _telemetry.update {
@@ -287,9 +361,23 @@ class NetFastMainViewModel(
         }
     }
 
+    fun dismissPremiumExpiredDialog() {
+        _showPremiumExpiredDialog.value = false
+    }
+
     fun startOptimizationSession(context: Context = appContext) {
         if (_telemetry.value.isOptimizing) return
-        val prefs = preferences.value
+        if (!_userProfile.value.isCurrentlyPremium) {
+            _showPremiumExpiredDialog.value = true
+            val msg = if (!_welcomeGiftClaimed.value) {
+                "Claim your free 7-day gift in the Bonus tab to unlock Optimization."
+            } else {
+                "Your Premium pass has expired. Contact the owner or activate a new key."
+            }
+            _uiBannerMessage.value = msg
+            speakIfEnabled(msg)
+            return
+        }
         val netInfo = telemetryEngine.inspectNetworkConnection(context)
         if (!netInfo.isOnline) {
             _uiBannerMessage.value = "No internet connection detected. Connect to Wi-Fi or mobile data first."
@@ -298,16 +386,21 @@ class NetFastMainViewModel(
         }
 
         activeBoostJob?.cancel()
+        inAppMonitorJob?.cancel()
         activeBoostJob = viewModelScope.launch {
+            NetworkMonitorCoordinator.updateState(
+                OptimizationSessionState.Optimizing("1/3 Checking network interface...")
+            )
             _telemetry.update {
-                it.copy(isOptimizing = true, optimizationStepLabel = "1/5 Checking network interface...", errorMessage = null)
+                it.copy(isOptimizing = true, optimizationStepLabel = "1/3 Checking network interface...", errorMessage = null)
             }
-            speakIfEnabled("Starting network optimization and diagnostics.")
+            speakIfEnabled("Optimizing and connecting.")
             val targetHost = activeGame.value.probeHost
             val res = telemetryEngine.runOneTapBoost(
                 context = context,
                 currentProbeHost = targetHost,
                 onStep = { step ->
+                    NetworkMonitorCoordinator.updateState(OptimizationSessionState.Optimizing(step))
                     _telemetry.update { it.copy(optimizationStepLabel = step) }
                 },
                 onSelectFastestDns = { fastestPreset ->
@@ -318,6 +411,24 @@ class NetFastMainViewModel(
             )
 
             res.onSuccess { (report, dnsList) ->
+                val computedStability = if (report.afterPingMs != null && report.afterJitterMs != null && report.afterLossPercent != null) {
+                    NetworkTelemetryEngine.classifyStability(
+                        report.afterPingMs,
+                        report.afterJitterMs,
+                        report.afterLossPercent,
+                    )
+                } else {
+                    "Stable"
+                }
+                val latestPrefs = preferences.value
+                val activeDnsHost = dnsList.firstOrNull { it.latencyMs != null }?.host
+                    ?: if (latestPrefs.dnsPreset == DnsPreset.CUSTOM) latestPrefs.customDnsPrimary else latestPrefs.dnsPreset.primary
+                val activeDnsLabel = report.fastestDnsLabel
+                    ?: if (latestPrefs.dnsPreset == DnsPreset.CUSTOM) "Custom ($activeDnsHost)" else latestPrefs.dnsPreset.label
+
+                val startedAtMs = System.currentTimeMillis()
+                val (baseRx, baseTx) = telemetryEngine.readTrafficSnapshot()
+
                 _telemetry.update { cur ->
                     cur.copy(
                         pingMs = report.afterPingMs ?: cur.pingMs,
@@ -325,52 +436,109 @@ class NetFastMainViewModel(
                         packetLossPercent = report.afterLossPercent ?: cur.packetLossPercent,
                         downloadMbps = report.afterDownloadMbps ?: cur.downloadMbps,
                         uploadMbps = report.afterUploadMbps ?: cur.uploadMbps,
-                        stabilityLabel = if (report.afterPingMs != null && report.afterJitterMs != null && report.afterLossPercent != null) {
-                            NetworkTelemetryEngine.classifyStability(
-                                report.afterPingMs,
-                                report.afterJitterMs,
-                                report.afterLossPercent,
-                            )
-                        } else cur.stabilityLabel,
+                        stabilityLabel = computedStability,
                         isOptimizing = false,
                         optimizationStepLabel = null,
-                        optimizedDnsLabel = report.fastestDnsLabel,
+                        optimizedDnsLabel = activeDnsLabel,
                         baselinePingMs = report.beforePingMs,
                         optimizedPingMs = report.afterPingMs,
                         dnsResults = dnsList,
                         networkInfo = report.networkInfo,
                         latestBoostReport = report,
                         lastMeasuredAtMs = report.timestampMs,
+                        errorMessage = null,
                     )
                 }
 
-                val latestPrefs = preferences.value
-                if (latestPrefs.backgroundMonitoringEnabled) {
-                    val activeDnsHost = if (latestPrefs.dnsPreset == DnsPreset.CUSTOM) latestPrefs.customDnsPrimary else latestPrefs.dnsPreset.primary
-                    val activeDnsLabel = report.fastestDnsLabel
-                        ?: if (latestPrefs.dnsPreset == DnsPreset.CUSTOM) "Custom ($activeDnsHost)" else latestPrefs.dnsPreset.label
+                // Transition IMMEDIATELY to CONNECTED so users never wait on service startup
+                NetworkMonitorCoordinator.updateState(
+                    OptimizationSessionState.Monitoring(
+                        startedAtMs = startedAtMs,
+                        networkInfo = report.networkInfo,
+                        activeDnsLabel = activeDnsLabel,
+                        pingMs = report.afterPingMs,
+                        jitterMs = report.afterJitterMs,
+                        packetLossPercent = report.afterLossPercent,
+                        stabilityLabel = computedStability,
+                        rxBytes = 0L,
+                        txBytes = 0L,
+                    )
+                )
+
+                // Try optional foreground notification service without blocking or resetting state
+                val serviceAttached = if (latestPrefs.backgroundMonitoringEnabled) {
                     NetworkMonitorCoordinator.startMonitoring(
                         context = context,
                         probeHost = activeDnsHost,
                         activeDnsLabel = activeDnsLabel,
                         showNotification = latestPrefs.notificationsEnabled,
+                        skipInitialOptimizing = true,
+                    )
+                } else {
+                    false
+                }
+
+                // Keep smooth lightweight in-app live monitoring active even if service is restricted/disabled
+                if (!serviceAttached) {
+                    startInAppMonitoringLoop(
+                        probeHost = activeDnsHost,
+                        activeDnsLabel = activeDnsLabel,
+                        startedAtMs = startedAtMs,
+                        startRx = baseRx,
+                        startTx = baseTx,
                     )
                 }
 
-                _uiBannerMessage.value = "Optimization complete! Live monitoring is now active."
-                val afterPingText = report.afterPingMs?.let { "${it.toInt()} milliseconds" } ?: "verified"
-                speakIfEnabled("Optimization complete. Current ping is $afterPingText and monitoring is active.")
+                _uiBannerMessage.value = "Connected! Optimized with $activeDnsLabel."
+                val afterPingText = report.afterPingMs?.let { "${it.toInt()} milliseconds" } ?: "active"
+                speakIfEnabled("Connected. Current ping is $afterPingText.")
             }.onFailure { err ->
                 if (err is CancellationException) throw err
+                NetworkMonitorCoordinator.updateState(OptimizationSessionState.Idle)
                 _telemetry.update {
                     it.copy(
                         isOptimizing = false,
                         optimizationStepLabel = null,
-                        errorMessage = err.localizedMessage ?: "Optimization check could not complete.",
+                        errorMessage = err.localizedMessage ?: "Connection check could not complete.",
                     )
                 }
                 _uiBannerMessage.value = err.localizedMessage ?: "Optimization unavailable offline."
-                speakIfEnabled("Optimization could not complete while offline.")
+                speakIfEnabled("Could not connect. Please check your internet connection.")
+            }
+        }
+    }
+
+    private fun startInAppMonitoringLoop(
+        probeHost: String,
+        activeDnsLabel: String,
+        startedAtMs: Long,
+        startRx: Long,
+        startTx: Long,
+    ) {
+        inAppMonitorJob?.cancel()
+        inAppMonitorJob = viewModelScope.launch {
+            while (isActive && optimizationState.value is OptimizationSessionState.Monitoring) {
+                delay(4000L)
+                val info = telemetryEngine.inspectNetworkConnection(appContext)
+                if (!info.isOnline) continue
+                val probe = telemetryEngine.measurePingJitterLoss(probeHost, 443, sampleCount = 2, connectTimeoutMs = 650)
+                val (curRx, curTx) = telemetryEngine.readTrafficSnapshot()
+                val cur = optimizationState.value
+                if (cur is OptimizationSessionState.Monitoring) {
+                    NetworkMonitorCoordinator.updateState(
+                        cur.copy(
+                            startedAtMs = startedAtMs,
+                            networkInfo = info,
+                            activeDnsLabel = activeDnsLabel,
+                            pingMs = probe.pingMs ?: cur.pingMs,
+                            jitterMs = probe.jitterMs ?: cur.jitterMs,
+                            packetLossPercent = if (probe.pingMs != null) probe.packetLossPercent else cur.packetLossPercent,
+                            stabilityLabel = if (probe.pingMs != null) probe.stabilityLabel else cur.stabilityLabel,
+                            rxBytes = (curRx - startRx).coerceAtLeast(0L),
+                            txBytes = (curTx - startTx).coerceAtLeast(0L),
+                        )
+                    )
+                }
             }
         }
     }
@@ -378,11 +546,13 @@ class NetFastMainViewModel(
     fun stopOptimizationSession(context: Context = appContext) {
         activeBoostJob?.cancel()
         activeBoostJob = null
+        inAppMonitorJob?.cancel()
+        inAppMonitorJob = null
         _telemetry.update {
             it.copy(isOptimizing = false, optimizationStepLabel = null)
         }
         NetworkMonitorCoordinator.stopMonitoring(context)
-        speakIfEnabled("Network optimization and monitoring stopped.")
+        speakIfEnabled("Disconnected.")
     }
 
     fun measureNetworkDiagnostics(targetGame: SupportedGame) {
@@ -569,6 +739,29 @@ class NetFastMainViewModel(
         }
     }
 
+    fun claimWelcomeGift() {
+        if (_welcomeGiftClaimed.value) {
+            _uiBannerMessage.value = "You have already claimed the 7-day welcome gift on this device."
+            return
+        }
+        localVaultStore.markWelcomeGiftClaimed()
+        _welcomeGiftClaimed.value = true
+        val updatedProfile = localVaultStore.activateSubscription(
+            guestUserId = guestUserId,
+            planCode = SubscriptionPlan.ONE_WEEK.code,
+            durationDays = 7,
+            action = "WELCOME_GIFT",
+            note = "7-Day Free Welcome Gift",
+        )
+        _userProfile.value = updatedProfile
+        _subscriptionHistory.value = localVaultStore.loadHistory()
+        viewModelScope.launch {
+            repository?.adminUpdateUserPremiumDirect(guestUserId, SubscriptionPlan.ONE_WEEK.code, 7)
+        }
+        _uiBannerMessage.value = "Welcome Gift unlocked! Enjoy 7 Days of Free NET FAST Premium."
+        speakIfEnabled("Welcome gift unlocked. You now have 7 days of free NET FAST Premium.")
+    }
+
     fun markBonusTaskVisited(task: BonusTaskItem) {
         val updated = localVaultStore.markBonusVisited(task.id)
         _visitedBonusTaskIds.value = updated
@@ -601,14 +794,14 @@ class NetFastMainViewModel(
     }
 
     fun redeemActivationKey(rawKey: String) {
-        val cleaned = rawKey.trim().uppercase()
+        val cleaned = LocalVaultStore.normalizeActivationKey(rawKey)
         if (cleaned.length < 4) {
             _uiBannerMessage.value = "Enter a valid activation key or bonus reward key."
             return
         }
 
         val matchingBonusTask = _bonusTasks.value.firstOrNull {
-            it.rewardKey.trim().equals(cleaned, ignoreCase = true)
+            LocalVaultStore.normalizeActivationKey(it.rewardKey) == cleaned
         }
         if (matchingBonusTask != null) {
             if (matchingBonusTask.id in _claimedBonusTaskIds.value) {
@@ -619,7 +812,7 @@ class NetFastMainViewModel(
             return
         }
 
-        if (!Regex("^NF-[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}$").matches(cleaned)) {
+        if (!LocalVaultStore.ACTIVATION_KEY_REGEX.matches(cleaned)) {
             _uiBannerMessage.value = "Enter a valid key formatted as NF-XXXX-XXXX-XXXX-XXXX."
             return
         }
@@ -628,23 +821,32 @@ class NetFastMainViewModel(
             _keyRedemptionBusy.value = true
             var activatedPlan: String? = null
             var activatedDays = 0
-            var failureMessage: String? = null
+            var cloudFailureMessage: String? = null
 
             if (backendApiClient?.isConfigured() == true) {
                 val res = backendApiClient.redeemPremiumKey(guestUserId, cleaned)
                 res.onSuccess {
                     activatedPlan = it.plan
                     activatedDays = it.durationDays
-                }.onFailure { failureMessage = it.localizedMessage }
+                }.onFailure { cloudFailureMessage = it.localizedMessage }
             }
 
             if (activatedPlan == null && repository != null) {
-                val fsRes = repository.redeemKeyDirect(guestUserId, cleaned)
-                fsRes.onSuccess { (p, d) ->
-                    activatedPlan = p
-                    activatedDays = d
-                }.onFailure { err ->
-                    if (failureMessage == null) failureMessage = err.localizedMessage
+                val fsRes = kotlinx.coroutines.withTimeoutOrNull(12_000L) {
+                    repository.redeemKeyDirect(guestUserId, cleaned)
+                }
+                when {
+                    fsRes == null -> {
+                        cloudFailureMessage = "Server timeout — check your internet connection and try again."
+                    }
+                    fsRes.isSuccess -> {
+                        val (p, d) = fsRes.getOrThrow()
+                        activatedPlan = p
+                        activatedDays = d
+                    }
+                    else -> {
+                        cloudFailureMessage = fsRes.exceptionOrNull()?.localizedMessage
+                    }
                 }
             }
 
@@ -654,7 +856,10 @@ class NetFastMainViewModel(
                     activatedPlan = p
                     activatedDays = d
                 }.onFailure { err ->
-                    if (failureMessage == null) failureMessage = err.localizedMessage
+                    // Keep the more descriptive Firestore message if server already checked it
+                    if (cloudFailureMessage.isNullOrBlank()) {
+                        cloudFailureMessage = err.localizedMessage
+                    }
                 }
             }
 
@@ -675,7 +880,7 @@ class NetFastMainViewModel(
                 _uiBannerMessage.value = "Premium activated! Plan: ${planObj.displayName} ($activatedDays days)."
                 speakIfEnabled("NET FAST Premium activated for $activatedDays days.")
             } else {
-                _uiBannerMessage.value = failureMessage ?: "Key activation failed or already redeemed."
+                _uiBannerMessage.value = cloudFailureMessage ?: "Key activation failed or already redeemed."
             }
         }
     }
@@ -813,6 +1018,9 @@ class NetFastMainViewModel(
 
     override fun onCleared() {
         super.onCleared()
+        activeBoostJob?.cancel()
+        inAppMonitorJob?.cancel()
+        wireGuardStatsJob?.cancel()
         voiceAssistant?.shutdown()
     }
 }

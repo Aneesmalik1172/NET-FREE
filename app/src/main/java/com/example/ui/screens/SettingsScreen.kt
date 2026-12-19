@@ -61,6 +61,9 @@ import com.example.model.DnsPreset
 import com.example.model.UserProfile
 import com.example.security.UserAppPreferences
 import com.example.ui.components.GlassNavyCard
+import com.example.ui.components.PremiumLiveTimerCard
+import com.example.ui.components.PremiumTimerButton
+import com.example.ui.components.PremiumTimerDialog
 import com.example.ui.components.StatusPill
 import com.example.ui.components.UserIdCopyCard
 import com.example.ui.theme.LocalNetFastColors
@@ -82,6 +85,8 @@ fun SettingsScreen(
     onNavigateToAbout: () -> Unit,
     onOpenAdminLogin: () -> Unit,
     onUserIdCopied: () -> Unit,
+    onNavigateToBonus: () -> Unit = {},
+    onNavigateToPremium: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val ext = LocalNetFastColors.current
@@ -89,6 +94,7 @@ fun SettingsScreen(
 
     var showDnsDialog by remember { mutableStateOf(false) }
     var showLanguageDialog by remember { mutableStateOf(false) }
+    var showTimerDialog by remember { mutableStateOf(false) }
     var showLegalDialog by remember { mutableStateOf<Pair<String, String>?>(null) }
 
     // Hidden Triple-Tap Lock (opens Owner Admin Login — never authenticates directly)
@@ -116,11 +122,27 @@ fun SettingsScreen(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text("ACCOUNT & USER ID", style = MaterialTheme.typography.labelLarge, color = ext.accentBlue)
-                    StatusPill(
-                        text = if (userProfile.isCurrentlyPremium) "PREMIUM (${userProfile.resolvedPlan.displayName})" else "FREE",
-                        color = if (userProfile.isCurrentlyPremium) ext.success else ext.accentBlue,
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        PremiumTimerButton(
+                            userProfile = userProfile,
+                            onClick = { showTimerDialog = true },
+                            testTag = "settings_timer_button",
+                        )
+                        StatusPill(
+                            text = if (userProfile.isCurrentlyPremium) "PRO" else "FREE",
+                            color = if (userProfile.isCurrentlyPremium) ext.success else ext.accentBlue,
+                        )
+                    }
                 }
+                Spacer(modifier = Modifier.height(10.dp))
+                PremiumLiveTimerCard(
+                    userProfile = userProfile,
+                    onOpenDetails = { showTimerDialog = true },
+                    testTag = "settings_live_timer_card",
+                )
                 Spacer(modifier = Modifier.height(10.dp))
                 UserIdCopyCard(userId = userProfile.userId, onCopied = onUserIdCopied)
                 Spacer(modifier = Modifier.height(8.dp))
@@ -400,6 +422,15 @@ fun SettingsScreen(
                     showDnsDialog = false
                 }) { Text("Save") }
             },
+        )
+    }
+
+    if (showTimerDialog) {
+        PremiumTimerDialog(
+            userProfile = userProfile,
+            onDismiss = { showTimerDialog = false },
+            onGoToBonus = onNavigateToBonus,
+            onGoToPremium = onNavigateToPremium,
         )
     }
 

@@ -165,19 +165,19 @@ fun StaggeredCardEntrance(
 ) {
     val visible = androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
     androidx.compose.runtime.LaunchedEffect(Unit) {
-        kotlinx.coroutines.delay((index * 45L).coerceAtMost(240L))
+        kotlinx.coroutines.delay((index * 25L).coerceAtMost(120L))
         visible.value = true
     }
     androidx.compose.animation.AnimatedVisibility(
         visible = visible.value,
         enter = androidx.compose.animation.fadeIn(
-            animationSpec = androidx.compose.animation.core.tween(280),
+            animationSpec = androidx.compose.animation.core.tween(200),
         ) + androidx.compose.animation.slideInVertically(
             animationSpec = androidx.compose.animation.core.spring(
-                dampingRatio = 0.78f,
-                stiffness = 380f,
+                dampingRatio = 0.82f,
+                stiffness = 460f,
             ),
-            initialOffsetY = { it / 5 },
+            initialOffsetY = { it / 6 },
         ),
     ) {
         content()
@@ -193,22 +193,22 @@ fun GlassNavyCard(
     val ext = LocalNetFastColors.current
     val borderStroke = if (highlightBorder) {
         BorderStroke(
-            width = 1.25.dp,
+            width = 1.4.dp,
             brush = Brush.linearGradient(listOf(ext.accentBlue, ext.accentCyan)),
         )
     } else {
-        BorderStroke(1.dp, ext.cardBorder)
+        BorderStroke(1.dp, ext.cardBorder.copy(alpha = if (ext.isDark) 0.90f else 0.95f))
     }
     Surface(
         modifier = modifier.fillMaxWidth(),
-        shape = MaterialTheme.shapes.large,
+        shape = RoundedCornerShape(20.dp),
         color = ext.cardBackground,
         border = borderStroke,
-        shadowElevation = if (ext.isDark) 0.dp else 2.dp,
+        shadowElevation = if (ext.isDark) 0.dp else 4.dp,
         tonalElevation = if (ext.isDark) 2.dp else 0.dp,
     ) {
         Column(
-            modifier = Modifier.padding(14.dp),
+            modifier = Modifier.padding(15.dp),
             content = content,
         )
     }
@@ -224,23 +224,24 @@ fun StatusPill(
     Surface(
         modifier = modifier,
         shape = RoundedCornerShape(50),
-        color = color.copy(alpha = if (ext.isDark) 0.18f else 0.10f),
-        border = BorderStroke(1.dp, color.copy(alpha = 0.45f)),
+        color = color.copy(alpha = if (ext.isDark) 0.18f else 0.11f),
+        border = BorderStroke(1.dp, color.copy(alpha = 0.42f)),
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
+            modifier = Modifier.padding(horizontal = 11.dp, vertical = 3.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(
                 modifier = Modifier
-                    .size(6.dp)
+                    .size(7.dp)
                     .clip(CircleShape)
                     .background(color),
             )
-            Spacer(modifier = Modifier.width(5.dp))
+            Spacer(modifier = Modifier.width(6.dp))
             Text(
                 text = text,
                 style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Bold,
                 color = color,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,

@@ -54,6 +54,9 @@ import com.example.model.SubscriptionPlan
 import com.example.model.UserProfile
 import com.example.ui.components.GlassNavyCard
 import com.example.ui.components.GmailLogoButton
+import com.example.ui.components.PremiumLiveTimerCard
+import com.example.ui.components.PremiumTimerButton
+import com.example.ui.components.PremiumTimerDialog
 import com.example.ui.components.StaggeredCardEntrance
 import com.example.ui.components.StatusPill
 import com.example.ui.components.UserIdCopyCard
@@ -78,6 +81,7 @@ fun PremiumScreen(
     val context = LocalContext.current
     var selectedTab by remember { mutableIntStateOf(0) }
     var purchaseDialogPlan by remember { mutableStateOf<SubscriptionPlan?>(null) }
+    var showTimerDialog by remember { mutableStateOf(false) }
     var activationKeyInput by remember { mutableStateOf("") }
 
     Column(
@@ -131,6 +135,12 @@ fun PremiumScreen(
                                     color = if (userProfile.isCurrentlyPremium) ext.success else ext.accentBlue,
                                 )
                             }
+                            Spacer(modifier = Modifier.height(8.dp))
+                            PremiumLiveTimerCard(
+                                userProfile = userProfile,
+                                onOpenDetails = { showTimerDialog = true },
+                                testTag = "premium_plans_timer_card",
+                            )
                             Spacer(modifier = Modifier.height(6.dp))
                             val expiryText = userProfile.subscriptionExpiry?.toDate()?.let {
                                 "Expires: ${SimpleDateFormat("MMM dd, yyyy HH:mm", Locale.US).format(it)}"
@@ -255,10 +265,29 @@ fun PremiumScreen(
 
                     item {
                         GlassNavyCard(highlightBorder = true) {
-                            Text(
-                                text = "BOX 2 — PREMIUM ACTIVATION KEY",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = ext.accentBlue,
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = "BOX 2 — PREMIUM ACTIVATION KEY",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = ext.accentBlue,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                PremiumTimerButton(
+                                    userProfile = userProfile,
+                                    onClick = { showTimerDialog = true },
+                                    testTag = "premium_activate_timer_button",
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(8.dp))
+                            PremiumLiveTimerCard(
+                                userProfile = userProfile,
+                                onOpenDetails = { showTimerDialog = true },
+                                testTag = "premium_activate_timer_card",
                             )
                             Spacer(modifier = Modifier.height(8.dp))
                             OutlinedTextField(
@@ -375,6 +404,13 @@ fun PremiumScreen(
                     Text("Close")
                 }
             },
+        )
+    }
+
+    if (showTimerDialog) {
+        PremiumTimerDialog(
+            userProfile = userProfile,
+            onDismiss = { showTimerDialog = false },
         )
     }
 }

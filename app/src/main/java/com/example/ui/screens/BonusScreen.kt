@@ -60,6 +60,8 @@ fun BonusScreen(
     bonusTasks: List<BonusTaskItem>,
     visitedTaskIds: Set<String>,
     claimedTaskIds: Set<String>,
+    welcomeGiftClaimed: Boolean = false,
+    onClaimWelcomeGift: () -> Unit = {},
     onVisitTask: (BonusTaskItem) -> Unit,
     onClaimTask: (BonusTaskItem) -> Unit,
     onKeyCopied: () -> Unit,
@@ -105,10 +107,83 @@ fun BonusScreen(
                 }
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
-                    text = "Complete easy social tasks below — subscribe, follow, or join — to reveal a free key and unlock time-limited NET FAST Premium.",
+                    text = "Claim your 7-day welcome gift below and complete easy social tasks to unlock free time-limited NET FAST Premium.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+            }
+        }
+
+        // 7-Day Free Premium Welcome Gift Card (available once per device/install for all users)
+        item(key = "welcome_gift_card") {
+            GlassNavyCard(
+                highlightBorder = !welcomeGiftClaimed,
+                modifier = Modifier.testTag("bonus_welcome_gift_card"),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = "🎁",
+                            style = MaterialTheme.typography.titleLarge,
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        StatusPill(
+                            text = "NEW USER GIFT",
+                            color = if (welcomeGiftClaimed) ext.success else ext.warning,
+                        )
+                    }
+                    StatusPill(
+                        text = if (welcomeGiftClaimed) "CLAIMED" else "7 DAYS FREE",
+                        color = if (welcomeGiftClaimed) ext.success else ext.accentBlue,
+                    )
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = if (welcomeGiftClaimed) {
+                        "7-Day Free Welcome Gift Claimed"
+                    } else {
+                        "Welcome! Claim 7 Days Free Premium"
+                    },
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = if (welcomeGiftClaimed) {
+                        "You already claimed your 7-day starter gift on this device. Complete any owner bonus tasks below to unlock extra free days."
+                    } else {
+                        "Every new NET FAST user gets 7 full days of Premium free! Claim now to unlock Optimize & Boost, Speed Diagnostics, and Gaming Mode."
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (!welcomeGiftClaimed) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Button(
+                        onClick = onClaimWelcomeGift,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("bonus_claim_welcome_gift_button"),
+                        colors = ButtonDefaults.buttonColors(containerColor = ext.success),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.CardGiftcard,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "CLAIM 7-DAY FREE GIFT",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                }
             }
         }
 

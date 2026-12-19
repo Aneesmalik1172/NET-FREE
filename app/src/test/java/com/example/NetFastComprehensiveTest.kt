@@ -3,7 +3,11 @@ package com.example
 import android.content.Context
 import android.content.Intent
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.getBoundsInRoot
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -11,6 +15,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import com.example.contact.OwnerContactHelper
 import com.example.model.AppSettingsModel
@@ -32,6 +37,8 @@ import com.example.network.WireGuardTunnelManager
 import com.example.security.IdentityManager
 import com.example.security.LocalVaultStore
 import com.example.security.UserAppPreferences
+import com.example.ui.components.AppUpdatePopupDialog
+import com.example.ui.components.normalizeUpdateUrl
 import com.example.ui.screens.AdminDashboardScreen
 import com.example.ui.screens.AdminLoginScreen
 import com.example.ui.screens.BonusScreen
@@ -200,7 +207,7 @@ class NetFastComprehensiveTest {
     }
 
     @Test
-    fun `home dashboard uses white theme by default shows voice toggle and optimization controls without VPN`() {
+    fun `home dashboard uses white theme by default shows clean centered orb constellation and removes extra tools`() {
         val defaultPrefs = UserAppPreferences()
         assertFalse("Default theme must be white (darkTheme=false)", defaultPrefs.darkTheme)
         assertTrue("Voice guidance should be enabled by default", defaultPrefs.voiceGuidanceEnabled)
@@ -210,25 +217,27 @@ class NetFastComprehensiveTest {
             premiumStatus = PremiumStatus.FREE.code,
             activePlan = SubscriptionPlan.NONE.code,
         )
+        var startClicks = 0
+        var stopClicks = 0
         composeRule.setContent {
             NetFastTheme(darkTheme = defaultPrefs.darkTheme) {
                 DashboardScreen(
                     userProfile = profile,
                     optimizationState = OptimizationSessionState.Idle,
                     telemetry = NetworkTelemetry(
+                        downloadMbps = 42.5,
+                        uploadMbps = 18.2,
+                        pingMs = 28.0,
+                        jitterMs = 3.1,
+                        packetLossPercent = 0.0,
                         networkInfo = NetworkTransportInfo(isOnline = true, transportLabel = "Wi-Fi"),
                     ),
                     preferences = defaultPrefs,
                     appSettings = AppSettingsModel(),
-                    onStartOptimization = {},
-                    onStopOptimization = {},
-                    onBenchmarkDns = {},
-                    onToggleGamingMode = {},
+                    onStartOptimization = { startClicks++ },
+                    onStopOptimization = { stopClicks++ },
                     onToggleDarkTheme = {},
                     onToggleVoiceGuidance = {},
-                    onProbeLatency = {},
-                    onRunSpeedTest = {},
-                    onNavigateToGaming = {},
                     onNavigateToPremium = {},
                     onNavigateToSettings = {},
                 )
@@ -236,15 +245,201 @@ class NetFastComprehensiveTest {
         }
         composeRule.mainClock.advanceTimeBy(400L)
         composeRule.waitForIdle()
+
+        // Center clickable orb and status indicator
         composeRule.onNodeWithTag("optimization_power_orb").assertIsDisplayed()
-        composeRule.onNodeWithTag("start_optimization_button").assertIsDisplayed()
-        composeRule.onNodeWithText("Optimize & Boost").assertIsDisplayed()
-        composeRule.onNodeWithTag("stop_optimization_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("optimization_status_pill").assertIsDisplayed()
+        composeRule.onNodeWithTag("orb_state_label", useUnmergedTree = true)
+            .assertIsDisplayed()
+            .assertTextEquals("DISCONNECTED")
+
+        // 5 circular telemetry badges around the orb
+        composeRule.onNodeWithTag("circle_download_metric").assertIsDisplayed()
+        composeRule.onNodeWithTag("circle_upload_metric").assertIsDisplayed()
+        composeRule.onNodeWithTag("circle_ping_metric").assertIsDisplayed()
+        composeRule.onNodeWithTag("circle_jitter_metric").assertIsDisplayed()
+        composeRule.onNodeWithTag("circle_loss_metric").assertIsDisplayed()
+
+        // Top controls kept
         composeRule.onNodeWithTag("dashboard_theme_toggle").assertIsDisplayed()
         composeRule.onNodeWithTag("dashboard_voice_toggle").assertIsDisplayed()
+
+        // Tapping orb when disconnected triggers optimization start
+        composeRule.onNodeWithTag("optimization_power_orb").performClick()
+        assertEquals(1, startClicks)
+        assertEquals(0, stopClicks)
+
+        // Removed buttons & Optimization Tools section must not be present
+        composeRule.onNodeWithTag("start_optimization_button").assertDoesNotExist()
+        composeRule.onNodeWithTag("stop_optimization_button").assertDoesNotExist()
         composeRule.onNodeWithTag("one_tap_boost_button").assertDoesNotExist()
+        composeRule.onNodeWithTag("dns_optimization_button").assertDoesNotExist()
+        composeRule.onNodeWithTag("gaming_shortcut_button").assertDoesNotExist()
+        composeRule.onNodeWithText("OPTIMIZATION TOOLS", ignoreCase = true).assertDoesNotExist()
         composeRule.onNodeWithTag("user_id_text").assertDoesNotExist()
         composeRule.onNodeWithText("VPN", substring = true, ignoreCase = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun `home dashboard shows optimizing and connected states on centered orb and stops on tap when connected`() {
+        val profile = UserProfile(
+            userId = "NETFAST-STATECHECK12",
+            premiumStatus = PremiumStatus.PREMIUM.code,
+            activePlan = SubscriptionPlan.THREE_WEEKS.code,
+            subscriptionExpiry = Timestamp(Date(System.currentTimeMillis() + 86_400_000L)),
+        )
+        var stopClicks = 0
+        composeRule.setContent {
+            NetFastTheme(darkTheme = false) {
+                DashboardScreen(
+                    userProfile = profile,
+                    optimizationState = OptimizationSessionState.Optimizing("3/5 Benchmarking DNS..."),
+                    telemetry = NetworkTelemetry(
+                        isOptimizing = true,
+                        optimizationStepLabel = "3/5 Benchmarking DNS...",
+                        networkInfo = NetworkTransportInfo(isOnline = true, transportLabel = "Wi-Fi"),
+                    ),
+                    preferences = UserAppPreferences(),
+                    appSettings = AppSettingsModel(),
+                    onStartOptimization = {},
+                    onStopOptimization = { stopClicks++ },
+                    onToggleDarkTheme = {},
+                    onNavigateToPremium = {},
+                    onNavigateToSettings = {},
+                )
+            }
+        }
+        composeRule.mainClock.advanceTimeBy(300L)
+        composeRule.onNodeWithTag("orb_state_label", useUnmergedTree = true)
+            .assertIsDisplayed()
+            .assertTextEquals("OPTIMIZING")
+        composeRule.onNodeWithText("3/5 Benchmarking DNS...").assertIsDisplayed()
+        composeRule.onNodeWithTag("optimization_power_orb").performClick()
+        assertEquals(1, stopClicks)
+    }
+
+    @Test
+    fun `home dashboard shows connected state when monitoring is active`() {
+        val profile = UserProfile(
+            userId = "NETFAST-CONNECTED123",
+            premiumStatus = PremiumStatus.PREMIUM.code,
+            activePlan = SubscriptionPlan.THREE_WEEKS.code,
+            subscriptionExpiry = Timestamp(Date(System.currentTimeMillis() + 86_400_000L)),
+        )
+        var stopClicks = 0
+        composeRule.setContent {
+            NetFastTheme(darkTheme = false) {
+                DashboardScreen(
+                    userProfile = profile,
+                    optimizationState = OptimizationSessionState.Monitoring(
+                        startedAtMs = System.currentTimeMillis() - 10_000L,
+                        networkInfo = NetworkTransportInfo(isOnline = true, transportLabel = "Wi-Fi"),
+                        activeDnsLabel = "Cloudflare 1.1.1.1",
+                        rxBytes = 20480L,
+                        txBytes = 10240L,
+                    ),
+                    telemetry = NetworkTelemetry(
+                        pingMs = 24.0,
+                        jitterMs = 2.0,
+                        packetLossPercent = 0.0,
+                        downloadMbps = 55.0,
+                        uploadMbps = 22.0,
+                        networkInfo = NetworkTransportInfo(isOnline = true, transportLabel = "Wi-Fi"),
+                    ),
+                    preferences = UserAppPreferences(),
+                    appSettings = AppSettingsModel(),
+                    onStartOptimization = {},
+                    onStopOptimization = { stopClicks++ },
+                    onToggleDarkTheme = {},
+                    onNavigateToPremium = {},
+                    onNavigateToSettings = {},
+                )
+            }
+        }
+        composeRule.mainClock.advanceTimeBy(300L)
+        composeRule.onNodeWithTag("orb_state_label", useUnmergedTree = true)
+            .assertIsDisplayed()
+            .assertTextEquals("CONNECTED")
+        composeRule.onNodeWithText("Tap to stop", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("optimization_power_orb").performClick()
+        assertEquals(1, stopClicks)
+    }
+
+    @Test
+    @Config(qualifiers = "w412dp-h840dp-xxhdpi")
+    fun `home dashboard vertically centers constellation and orb on tall Android phone screen`() {
+        val profile = UserProfile(
+            userId = "NETFAST-TALLPHONE123",
+            premiumStatus = PremiumStatus.FREE.code,
+            activePlan = SubscriptionPlan.NONE.code,
+        )
+        composeRule.setContent {
+            NetFastTheme(darkTheme = false) {
+                DashboardScreen(
+                    userProfile = profile,
+                    optimizationState = OptimizationSessionState.Idle,
+                    telemetry = NetworkTelemetry(
+                        downloadMbps = 48.3,
+                        uploadMbps = 19.6,
+                        pingMs = 26.0,
+                        jitterMs = 2.4,
+                        packetLossPercent = 0.0,
+                        networkInfo = NetworkTransportInfo(isOnline = true, transportLabel = "Wi-Fi"),
+                    ),
+                    preferences = UserAppPreferences(),
+                    appSettings = AppSettingsModel(),
+                    onStartOptimization = {},
+                    onStopOptimization = {},
+                    onToggleDarkTheme = {},
+                    onNavigateToPremium = {},
+                    onNavigateToSettings = {},
+                )
+            }
+        }
+        composeRule.mainClock.advanceTimeBy(300L)
+        composeRule.waitForIdle()
+
+        val rootBounds = composeRule.onNodeWithTag("dashboard_list").getBoundsInRoot()
+        val orbBounds = composeRule.onNodeWithTag("optimization_power_orb").getBoundsInRoot()
+        val dlBounds = composeRule.onNodeWithTag("circle_download_metric").getBoundsInRoot()
+        val ulBounds = composeRule.onNodeWithTag("circle_upload_metric").getBoundsInRoot()
+        val pingBounds = composeRule.onNodeWithTag("circle_ping_metric").getBoundsInRoot()
+        val jitterBounds = composeRule.onNodeWithTag("circle_jitter_metric").getBoundsInRoot()
+        val lossBounds = composeRule.onNodeWithTag("circle_loss_metric").getBoundsInRoot()
+        val bottomStripBounds = composeRule.onNodeWithTag("home_bottom_status_strip").getBoundsInRoot()
+
+        val rootCenterY = (rootBounds.top + rootBounds.bottom) / 2f
+        val orbCenterY = (orbBounds.top + orbBounds.bottom) / 2f
+        val verticalOffset = kotlin.math.abs(orbCenterY.value - rootCenterY.value)
+
+        // Orb must be near true vertical center of the 840dp Android screen (not pushed up to top)
+        assertTrue(
+            "Expected orb center ($orbCenterY) within 70dp of screen center ($rootCenterY), diff=$verticalOffset",
+            verticalOffset <= 70f,
+        )
+
+        // Bottom status strip must sit near bottom edge so there is no dead empty bottom space
+        val bottomGap = rootBounds.bottom - bottomStripBounds.bottom
+        assertTrue("Expected bottom strip near bottom (gap=$bottomGap)", bottomGap <= 32.dp)
+
+        // All 5 circles must be visible and strictly symmetric horizontally around center
+        composeRule.onNodeWithTag("circle_download_metric").assertIsDisplayed()
+        composeRule.onNodeWithTag("circle_upload_metric").assertIsDisplayed()
+        composeRule.onNodeWithTag("circle_ping_metric").assertIsDisplayed()
+        composeRule.onNodeWithTag("circle_jitter_metric").assertIsDisplayed()
+        composeRule.onNodeWithTag("circle_loss_metric").assertIsDisplayed()
+
+        val rootCenterX = (rootBounds.left + rootBounds.right) / 2f
+        val orbCenterX = (orbBounds.left + orbBounds.right) / 2f
+        assertTrue(
+            "Expected orb horizontally centered ($orbCenterX vs $rootCenterX)",
+            kotlin.math.abs(orbCenterX.value - rootCenterX.value) <= 2f,
+        )
+        assertTrue("DL must be top-left of orb", dlBounds.right < orbBounds.left + 30.dp && dlBounds.top < orbBounds.top)
+        assertTrue("UL must be top-right of orb", ulBounds.left > orbBounds.right - 30.dp && ulBounds.top < orbBounds.top)
+        assertTrue("Ping must be bottom-left of orb", pingBounds.left < orbBounds.left && pingBounds.bottom > orbBounds.bottom)
+        assertTrue("Loss must be bottom-right of orb", lossBounds.right > orbBounds.right && lossBounds.bottom > orbBounds.bottom)
+        assertTrue("Jitter must be bottom-center below orb", jitterBounds.bottom > orbBounds.bottom && kotlin.math.abs(((jitterBounds.left + jitterBounds.right) / 2f).value - rootCenterX.value) <= 2f)
     }
 
     @Test
@@ -310,6 +505,8 @@ class NetFastComprehensiveTest {
         }
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("user_id_text").assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_list")
+            .performScrollToNode(hasTestTag("settings_theme_switch"))
         composeRule.onNodeWithTag("settings_theme_switch").assertIsDisplayed()
         composeRule.onNodeWithTag("settings_theme_switch").performClick()
         assertEquals(true, toggledDark)
@@ -391,6 +588,7 @@ class NetFastComprehensiveTest {
             }
         }
         composeRule.onNodeWithTag("startup_splash_screen").assertIsDisplayed()
+        composeRule.onNodeWithTag("splash_heartbeat_line").assertIsDisplayed()
         composeRule.onNodeWithText("Internet Speed Optimizer").assertIsDisplayed()
         composeRule.mainClock.advanceTimeBy(300L)
         composeRule.waitForIdle()
@@ -527,10 +725,10 @@ class NetFastComprehensiveTest {
             }
         }
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("Subscribe to NET FAST Official").assertIsDisplayed()
-        composeRule.onNodeWithText("NF-FREE-BONUS-7777-8888").assertIsDisplayed()
         composeRule.onNodeWithTag("bonus_tasks_list")
             .performScrollToNode(hasTestTag("bonus_claim_task_bonus_yt_1"))
+        composeRule.onNodeWithText("Subscribe to NET FAST Official").assertIsDisplayed()
+        composeRule.onNodeWithText("NF-FREE-BONUS-7777-8888").assertIsDisplayed()
         composeRule.onNodeWithTag("bonus_claim_task_bonus_yt_1").performClick()
         assertEquals("bonus_yt_1", claimedId)
         assertEquals(null, visitedId)
@@ -705,5 +903,259 @@ class NetFastComprehensiveTest {
         composeRule.onNodeWithTag("admin_game_save_button").performScrollTo().performClick()
         composeRule.waitForIdle()
         assertEquals(Triple("Free Fire Max", "1.0.0.1", 443), publishedGame)
+    }
+
+    @Test
+    fun `premium countdown timer calculates years months days hours minutes seconds and displays in settings`() {
+        val nowMs = 1_760_000_000_000L
+        val futureMs = nowMs + (400L * 86_400_000L) + (5L * 3_600_000L) + (12L * 60_000L) + 34_000L
+        val remaining = com.example.ui.components.calculatePremiumTimeRemaining(futureMs, nowMs)
+        assertFalse(remaining.isExpired)
+        assertEquals(1, remaining.years)
+        assertEquals(5, remaining.hours)
+        assertEquals(12, remaining.minutes)
+        assertEquals(34, remaining.seconds)
+
+        val expired = com.example.ui.components.calculatePremiumTimeRemaining(nowMs - 10_000L, nowMs)
+        assertTrue(expired.isExpired)
+        assertEquals("Expired", expired.formatCompact())
+
+        val activeProfile = UserProfile(
+            userId = "NETFAST-TIMERCHECK01",
+            premiumStatus = PremiumStatus.PREMIUM.code,
+            activePlan = SubscriptionPlan.ONE_YEAR.code,
+            subscriptionExpiry = Timestamp(Date(System.currentTimeMillis() + 10L * 86_400_000L)),
+        )
+        composeRule.setContent {
+            NetFastTheme(darkTheme = false) {
+                SettingsScreen(
+                    userProfile = activeProfile,
+                    preferences = UserAppPreferences(),
+                    onSetDarkTheme = {},
+                    onSetLanguage = {},
+                    onSetNotifications = {},
+                    onSetBackgroundMonitoring = {},
+                    onSetAutoDnsBenchmark = {},
+                    onSetStabilityAlerts = {},
+                    onSetDnsPreset = {},
+                    onSetCustomDns = { _, _ -> },
+                    onNavigateToAbout = {},
+                    onOpenAdminLogin = {},
+                    onUserIdCopied = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("settings_timer_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_live_timer_card").assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_timer_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("premium_timer_dialog").assertIsDisplayed()
+    }
+
+    @Test
+    fun `bonus welcome gift card claims 7 days and premium screen shows timer near activate key`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val vault = LocalVaultStore(context)
+        assertFalse(vault.hasClaimedWelcomeGift())
+        vault.markWelcomeGiftClaimed()
+        assertTrue(vault.hasClaimedWelcomeGift())
+
+        var claimedGift = false
+        composeRule.setContent {
+            NetFastTheme(darkTheme = false) {
+                BonusScreen(
+                    userProfile = UserProfile(userId = "NETFAST-GIFTCHECK001"),
+                    bonusTasks = emptyList(),
+                    visitedTaskIds = emptySet(),
+                    claimedTaskIds = emptySet(),
+                    welcomeGiftClaimed = false,
+                    onClaimWelcomeGift = { claimedGift = true },
+                    onVisitTask = {},
+                    onClaimTask = {},
+                    onKeyCopied = {},
+                    onLinkUnavailable = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("bonus_welcome_gift_card").assertIsDisplayed()
+        composeRule.onNodeWithTag("bonus_claim_welcome_gift_button").performClick()
+        assertTrue("Welcome gift button should invoke callback", claimedGift)
+    }
+
+    @Test
+    fun `premium expired dialog blocks start with logo-only WhatsApp and Gmail buttons and zero raw contact text`() {
+        val expiredUser = UserProfile(
+            userId = "NETFAST-EXPIREDUSER1",
+            premiumStatus = PremiumStatus.EXPIRED.code,
+            subscriptionExpiry = Timestamp(Date(System.currentTimeMillis() - 3_600_000L)),
+        )
+        var openedBonus = false
+        composeRule.setContent {
+            NetFastTheme(darkTheme = false) {
+                DashboardScreen(
+                    userProfile = expiredUser,
+                    optimizationState = OptimizationSessionState.Idle,
+                    telemetry = NetworkTelemetry(networkInfo = NetworkTransportInfo(isOnline = true, transportLabel = "Wi-Fi")),
+                    preferences = UserAppPreferences(),
+                    appSettings = AppSettingsModel(),
+                    onStartOptimization = {},
+                    onStopOptimization = {},
+                    onBenchmarkDns = {},
+                    onToggleGamingMode = {},
+                    onToggleDarkTheme = {},
+                    onProbeLatency = {},
+                    onRunSpeedTest = {},
+                    onNavigateToGaming = {},
+                    onNavigateToPremium = {},
+                    onNavigateToBonus = { openedBonus = true },
+                    onNavigateToSettings = {},
+                    welcomeGiftClaimed = true,
+                    showPremiumExpiredDialog = true,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("premium_expired_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("whatsapp_contact_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("gmail_contact_button").assertIsDisplayed()
+        composeRule.onNodeWithText("03462455545", substring = true).assertDoesNotExist()
+        composeRule.onNodeWithText("923462455545", substring = true).assertDoesNotExist()
+        composeRule.onNodeWithText("aneesmalik1172@gmail.com", substring = true).assertDoesNotExist()
+        composeRule.onNodeWithTag("expired_dialog_bonus_button").performClick()
+        assertTrue(openedBonus)
+    }
+
+    @Test
+    fun `key normalization strips whitespace zero-width chars and auto-formats compact keys`() {
+        assertEquals(
+            "NF-ABCD-1234-EFGH-5678",
+            LocalVaultStore.normalizeActivationKey(" \u200Bnf-abcd-1234-efgh-5678\n "),
+        )
+        assertEquals(
+            "NF-ABCD-1234-EFGH-5678",
+            LocalVaultStore.normalizeActivationKey("nfabcd1234efgh5678"),
+        )
+        assertTrue(
+            LocalVaultStore.ACTIVATION_KEY_REGEX.matches(
+                LocalVaultStore.normalizeActivationKey("nf abcd 1234 efgh 5678")
+            )
+        )
+    }
+
+    @Test
+    fun `update popup cache persists message url enabled flag and pending sync state`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val vault = LocalVaultStore(context)
+        assertFalse(vault.isUpdatePopupSyncPending())
+
+        vault.saveUpdatePopupCache(
+            enabled = true,
+            message = "Version 2.0 is live with faster routing!",
+            url = "https://example.com/netfast-v2.apk",
+            updatedAtMs = 1_760_123_456_000L,
+        )
+        vault.setUpdatePopupSyncPending(true)
+
+        val cached = vault.loadUpdatePopupCache()
+        assertTrue(cached != null)
+        assertTrue(cached!!.enabled)
+        assertEquals("Version 2.0 is live with faster routing!", cached.message)
+        assertEquals("https://example.com/netfast-v2.apk", cached.url)
+        assertEquals(1_760_123_456_000L, cached.updatedAtMs)
+        assertTrue(vault.isUpdatePopupSyncPending())
+
+        vault.setUpdatePopupSyncPending(false)
+        assertFalse(vault.isUpdatePopupSyncPending())
+        assertEquals("https://download.example.com/app", normalizeUpdateUrl("download.example.com/app"))
+    }
+
+    @Test
+    fun `app update popup dialog shows message Update and Later buttons without exposing raw url`() {
+        var laterClicked = false
+        val hiddenUrl = "https://secret-download.example.com/netfast-latest.apk"
+        val msg = "New NET FAST update available! Faster connect & smoother ping."
+
+        composeRule.setContent {
+            NetFastTheme(darkTheme = false) {
+                AppUpdatePopupDialog(
+                    message = msg,
+                    updateUrl = hiddenUrl,
+                    onLater = { laterClicked = true },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("app_update_popup_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("update_popup_message_text").assertTextEquals(msg)
+        composeRule.onNodeWithText(hiddenUrl, substring = true).assertDoesNotExist()
+        composeRule.onNodeWithText("secret-download.example.com", substring = true).assertDoesNotExist()
+        composeRule.onNodeWithTag("update_popup_update_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("update_popup_later_button").assertIsDisplayed().performClick()
+        assertTrue("Later button should dismiss popup for current session", laterClicked)
+    }
+
+    @Test
+    fun `admin updates tab broadcasts message and hidden link and previews popup`() {
+        var savedEnabled = false
+        var savedMsg = ""
+        var savedUrl = ""
+
+        composeRule.setContent {
+            NetFastTheme(darkTheme = false) {
+                AdminDashboardScreen(
+                    statistics = DashboardStatistics(),
+                    users = emptyList(),
+                    userSearchQuery = "",
+                    keys = emptyList(),
+                    lastGeneratedKey = null,
+                    auditLogs = emptyList(),
+                    appSettings = AppSettingsModel(),
+                    isBusy = false,
+                    adminMessage = null,
+                    onSearchUsersChange = {},
+                    onGenerateKey = {},
+                    onSaveUpdatePopup = { enabled, msg, url ->
+                        savedEnabled = enabled
+                        savedMsg = msg
+                        savedUrl = url
+                    },
+                    onActivateDirect = { _, _ -> },
+                    onExtendUser = { _, _ -> },
+                    onRevokeUser = {},
+                    onSaveAppSettings = { _, _, _ -> },
+                    onLogout = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("admin_tab_updates").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("admin_update_popup_toggle").performScrollTo().performClick()
+        composeRule.onNodeWithTag("admin_update_message_input").performScrollTo()
+            .performTextReplacement("Update v3 ready with bug fixes and faster speed!")
+        composeRule.onNodeWithTag("admin_update_url_input").performScrollTo()
+            .performTextReplacement("https://cdn.example.com/netfast-v3.apk")
+        composeRule.onNodeWithTag("admin_save_update_popup_button").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        assertTrue(savedEnabled)
+        assertEquals("Update v3 ready with bug fixes and faster speed!", savedMsg)
+        assertEquals("https://cdn.example.com/netfast-v3.apk", savedUrl)
+
+        composeRule.onNodeWithTag("admin_preview_update_popup_button").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("app_update_popup_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("update_popup_message_text")
+            .assertTextEquals("Update v3 ready with bug fixes and faster speed!")
+        composeRule.onNode(
+            hasAnyAncestor(hasTestTag("app_update_popup_dialog")) and hasText("cdn.example.com", substring = true)
+        ).assertDoesNotExist()
+        composeRule.onNodeWithTag("update_popup_later_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("app_update_popup_dialog").assertDoesNotExist()
     }
 }

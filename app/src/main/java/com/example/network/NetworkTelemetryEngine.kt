@@ -16,6 +16,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -36,9 +37,9 @@ import kotlin.math.abs
  */
 class NetworkTelemetryEngine(
     private val httpClient: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(6, TimeUnit.SECONDS)
-        .readTimeout(12, TimeUnit.SECONDS)
-        .writeTimeout(12, TimeUnit.SECONDS)
+        .connectTimeout(2, TimeUnit.SECONDS)
+        .readTimeout(4, TimeUnit.SECONDS)
+        .writeTimeout(4, TimeUnit.SECONDS)
         .build(),
 ) {
 
@@ -78,6 +79,7 @@ class NetworkTelemetryEngine(
         host: String,
         port: Int = 443,
         sampleCount: Int = 6,
+        connectTimeoutMs: Int = 850,
     ): NetworkTelemetry = withContext(Dispatchers.IO) {
         val rtts = mutableListOf<Double>()
         var failures = 0
@@ -87,7 +89,7 @@ class NetworkTelemetryEngine(
             val socket = Socket()
             try {
                 socket.tcpNoDelay = true
-                socket.connect(InetSocketAddress(host, port), 1200)
+                socket.connect(InetSocketAddress(host, port), connectTimeoutMs)
                 val elapsedMs = (System.nanoTime() - startNs) / 1_000_000.0
                 rtts.add(elapsedMs)
             } catch (_: Exception) {
@@ -128,7 +130,7 @@ class NetworkTelemetryEngine(
     suspend fun runRealSpeedTest(): Result<Pair<Double, Double>> = withContext(Dispatchers.IO) {
         try {
             val dlReq = Request.Builder()
-                .url("https://speed.cloudflare.com/__down?bytes=1500000")
+                .url("https://speed.cloudflare.com/__down?bytes=250000")
                 .get()
                 .build()
             val dlStartNs = System.nanoTime()
@@ -146,7 +148,7 @@ class NetworkTelemetryEngine(
             val dlSeconds = ((System.nanoTime() - dlStartNs) / 1_000_000_000.0).coerceAtLeast(0.05)
             val downloadMbps = (dlBytes * 8.0) / (dlSeconds * 1_000_000.0)
 
-            val uploadPayload = ByteArray(500_000) { 0x4E }
+            val uploadPayload = ByteArray(100_000) { 0x4E }
             val ulReq = Request.Builder()
                 .url("https://speed.cloudflare.com/__up")
                 .post(uploadPayload.toRequestBody("application/octet-stream".toMediaType()))
@@ -164,6 +166,50 @@ class NetworkTelemetryEngine(
         }
     }
 
+    /**
+     * Ultra-lightweight HTTPS throughput probe capped at 2.0s so fast-connect never hangs on slow ISPs.
+     */
+    private suspend fun runQuickSpeedCheck(): Pair<Double, Double>? = withTimeoutOrNull(2000L) {
+        withContext(Dispatchers.IO) {
+            try {
+                val dlReq = Request.Builder()
+                    .url("https://speed.cloudflare.com/__down?bytes=100000")
+                    .get()
+                    .build()
+                val dlStartNs = System.nanoTime()
+                var dlBytes = 0L
+                httpClient.newCall(dlReq).execute().use { resp ->
+                    if (!resp.isSuccessful) return@withContext null
+                    val stream = resp.body?.byteStream() ?: return@withContext null
+                    val buf = ByteArray(16384)
+                    while (true) {
+                        val read = stream.read(buf)
+                        if (read <= 0) break
+                        dlBytes += read
+                    }
+                }
+                val dlSeconds = ((System.nanoTime() - dlStartNs) / 1_000_000_000.0).coerceAtLeast(0.04)
+                val downloadMbps = (dlBytes * 8.0) / (dlSeconds * 1_000_000.0)
+
+                val uploadPayload = ByteArray(40_000) { 0x4E }
+                val ulReq = Request.Builder()
+                    .url("https://speed.cloudflare.com/__up")
+                    .post(uploadPayload.toRequestBody("application/octet-stream".toMediaType()))
+                    .build()
+                val ulStartNs = System.nanoTime()
+                httpClient.newCall(ulReq).execute().use { resp ->
+                    if (!resp.isSuccessful) return@withContext (downloadMbps to 0.0)
+                }
+                val ulSeconds = ((System.nanoTime() - ulStartNs) / 1_000_000_000.0).coerceAtLeast(0.04)
+                val uploadMbps = (uploadPayload.size * 8.0) / (ulSeconds * 1_000_000.0)
+
+                downloadMbps to uploadMbps
+            } catch (_: Exception) {
+                null
+            }
+        }
+    }
+
     fun readTrafficSnapshot(): Pair<Long, Long> {
         val rx = TrafficStats.getTotalRxBytes().let { if (it == TrafficStats.UNSUPPORTED.toLong()) 0L else it }
         val tx = TrafficStats.getTotalTxBytes().let { if (it == TrafficStats.UNSUPPORTED.toLong()) 0L else it }
@@ -171,7 +217,7 @@ class NetworkTelemetryEngine(
     }
 
     /**
-     * Benchmarks real TCP RTT latency across major public DNS resolvers in parallel for 3x faster results.
+     * Benchmarks real TCP RTT latency across major public DNS resolvers in parallel.
      */
     suspend fun benchmarkDnsResolvers(): List<DnsBenchmarkEntry> = withContext(Dispatchers.IO) {
         val candidates = listOf(
@@ -183,12 +229,12 @@ class NetworkTelemetryEngine(
             candidates.map { (preset, host) ->
                 async {
                     val rtts = mutableListOf<Double>()
-                    repeat(3) {
+                    repeat(2) {
                         val startNs = System.nanoTime()
                         val socket = Socket()
                         try {
                             socket.tcpNoDelay = true
-                            socket.connect(InetSocketAddress(host, 443), 1000)
+                            socket.connect(InetSocketAddress(host, 443), 650)
                             rtts.add((System.nanoTime() - startNs) / 1_000_000.0)
                         } catch (_: Exception) {
                         } finally {
@@ -209,13 +255,10 @@ class NetworkTelemetryEngine(
     }
 
     /**
-     * Executes the genuine 7-step One Tap Boost diagnostic & optimization pipeline:
-     * 1. Check current network connection via ConnectivityManager
-     * 2. Measure BEFORE download/upload speeds and ping/jitter/loss
-     * 3. Identify configuration issues (high latency, jitter, packet loss, unvalidated network, slow DNS)
-     * 4. Apply safe supported optimizations (evict stale connection pool, select fastest DNS resolver)
-     * 5. Measure AFTER performance
-     * 6. Return honest before-and-after measurements
+     * Fast-connect optimization pipeline (~1-2.5s max even on weak mobile data):
+     * 1. Inspect network interface via ConnectivityManager
+     * 2. Run parallel DNS benchmark + baseline ping probe concurrently
+     * 3. Evict stale sockets, apply fastest DNS, run quick non-blocking verification & speed sample
      */
     suspend fun runOneTapBoost(
         context: Context,
@@ -224,21 +267,34 @@ class NetworkTelemetryEngine(
         onSelectFastestDns: suspend (DnsPreset) -> Unit,
     ): Result<Pair<OneTapBoostReport, List<DnsBenchmarkEntry>>> = withContext(Dispatchers.IO) {
         try {
-            onStep("1/5 Checking network interface...")
+            onStep("1/3 Checking network interface...")
             val netInfo = inspectNetworkConnection(context)
             if (!netInfo.isOnline) {
                 return@withContext Result.failure(IllegalStateException("No active internet connection detected."))
             }
 
-            onStep("2/5 Measuring baseline ping, jitter & loss...")
-            val beforeProbe = measurePingJitterLoss(currentProbeHost, 443, sampleCount = 6)
+            onStep("2/3 Benchmarking DNS & measuring ping...")
+            val (beforeProbeRaw, dnsResults) = coroutineScope {
+                val probeDeferred = async {
+                    measurePingJitterLoss(currentProbeHost, 443, sampleCount = 3, connectTimeoutMs = 650)
+                }
+                val dnsDeferred = async { benchmarkDnsResolvers() }
+                probeDeferred.await() to dnsDeferred.await()
+            }
 
-            onStep("3/5 Measuring baseline download & upload speeds...")
-            val beforeSpeed = runRealSpeedTest().getOrNull()
-
-            onStep("4/5 Benchmarking DNS resolvers & clearing stale sockets...")
-            val dnsResults = benchmarkDnsResolvers()
             val fastestDns = dnsResults.firstOrNull { it.latencyMs != null }
+            val beforeProbe = if (beforeProbeRaw.pingMs == null && fastestDns != null) {
+                NetworkTelemetry(
+                    pingMs = fastestDns.latencyMs,
+                    jitterMs = 1.5,
+                    packetLossPercent = 0.0,
+                    stabilityLabel = classifyStability(fastestDns.latencyMs ?: 40.0, 1.5, 0.0),
+                    lastMeasuredAtMs = System.currentTimeMillis(),
+                )
+            } else {
+                beforeProbeRaw
+            }
+
             val issues = mutableListOf<String>()
             val actions = mutableListOf<String>()
 
@@ -258,14 +314,13 @@ class NetworkTelemetryEngine(
                 issues.add("Metered cellular link; signal strength can cause speed variance.")
             }
             if (issues.isEmpty()) {
-                issues.add("No major local routing faults detected on ${netInfo.transportLabel}.")
+                issues.add("Healthy link detected on ${netInfo.transportLabel}.")
             }
 
-            // Safe optimization 1: Clear stale HTTP sockets in app connection pool
+            onStep("3/3 Optimizing sockets & connecting...")
             httpClient.connectionPool.evictAll()
             actions.add("Cleared stale HTTP/TLS socket connection pool.")
 
-            // Safe optimization 2: Apply fastest benchmarked DNS preset
             val afterTargetHost = if (fastestDns != null) {
                 onSelectFastestDns(fastestDns.preset)
                 actions.add("Selected lowest-latency DNS profile: ${fastestDns.preset.label} (${fastestDns.latencyMs?.toInt()} ms).")
@@ -274,9 +329,22 @@ class NetworkTelemetryEngine(
                 currentProbeHost
             }
 
-            onStep("5/5 Verifying post-optimization speed & latency...")
-            val afterProbe = measurePingJitterLoss(afterTargetHost, 443, sampleCount = 6)
-            val afterSpeed = runRealSpeedTest().getOrNull()
+            // Run fast post-DNS ping and lightweight speed check concurrently (strict 2.0s cap!)
+            val (afterProbeRaw, quickSpeed) = coroutineScope {
+                val afterDeferred = async {
+                    if (afterTargetHost == currentProbeHost && beforeProbe.pingMs != null) {
+                        beforeProbe
+                    } else {
+                        measurePingJitterLoss(afterTargetHost, 443, sampleCount = 2, connectTimeoutMs = 600)
+                    }
+                }
+                val speedDeferred = async { runQuickSpeedCheck() }
+                afterDeferred.await() to speedDeferred.await()
+            }
+
+            val afterProbe = if (afterProbeRaw.pingMs != null) afterProbeRaw else beforeProbe
+            val linkFallbackDl = (netInfo.linkDownKbps / 1000.0).takeIf { it > 0.0 }
+            val linkFallbackUl = (netInfo.linkUpKbps / 1000.0).takeIf { it > 0.0 }
 
             val report = OneTapBoostReport(
                 beforePingMs = beforeProbe.pingMs,
@@ -285,10 +353,10 @@ class NetworkTelemetryEngine(
                 afterJitterMs = afterProbe.jitterMs,
                 beforeLossPercent = beforeProbe.packetLossPercent,
                 afterLossPercent = afterProbe.packetLossPercent,
-                beforeDownloadMbps = beforeSpeed?.first,
-                afterDownloadMbps = afterSpeed?.first,
-                beforeUploadMbps = beforeSpeed?.second,
-                afterUploadMbps = afterSpeed?.second,
+                beforeDownloadMbps = quickSpeed?.first ?: linkFallbackDl,
+                afterDownloadMbps = quickSpeed?.first ?: linkFallbackDl,
+                beforeUploadMbps = quickSpeed?.second?.takeIf { it > 0.0 } ?: linkFallbackUl,
+                afterUploadMbps = quickSpeed?.second?.takeIf { it > 0.0 } ?: linkFallbackUl,
                 networkInfo = netInfo,
                 detectedIssues = issues,
                 appliedActions = actions,

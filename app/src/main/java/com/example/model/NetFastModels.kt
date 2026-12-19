@@ -125,8 +125,15 @@ data class AppSettingsModel(
     val maintenanceMode: Boolean = false,
     val planPrices: Map<String, String> = defaultPricesMap(),
     val cloudFunctionsBaseUrl: String = "",
+    val updatePopupEnabled: Boolean = false,
+    val updatePopupMessage: String = "",
+    val updatePopupUrl: String = "",
+    val updatePopupUpdatedAtMs: Long = 0L,
     @ServerTimestamp val updatedAt: Timestamp? = null,
 ) {
+    val hasActiveUpdatePopup: Boolean
+        get() = updatePopupEnabled && updatePopupMessage.isNotBlank()
+
     fun priceFor(plan: SubscriptionPlan): String =
         planPrices[plan.code]?.takeIf { it.isNotBlank() } ?: plan.defaultPrice
 

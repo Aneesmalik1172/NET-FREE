@@ -192,16 +192,16 @@ class LocalVaultStore(context: Context) {
         loadLocalKeysInternal().map { it.record }
 
     fun findLocalKeyDuration(rawKey: String): Int? {
-        val normalized = rawKey.trim().uppercase()
+        val normalized = normalizeActivationKey(rawKey)
         return loadLocalKeysInternal()
-            .firstOrNull { it.rawKey.equals(normalized, ignoreCase = true) }
+            .firstOrNull { normalizeActivationKey(it.rawKey) == normalized }
             ?.record?.durationDays?.toInt()
     }
 
     fun redeemLocalKey(userId: String, rawKey: String): Result<Pair<String, Int>> {
-        val normalized = rawKey.trim().uppercase()
+        val normalized = normalizeActivationKey(rawKey)
         val list = loadLocalKeysInternal().toMutableList()
-        val idx = list.indexOfFirst { it.rawKey.equals(normalized, ignoreCase = true) }
+        val idx = list.indexOfFirst { normalizeActivationKey(it.rawKey) == normalized }
         if (idx < 0) {
             return Result.failure(IllegalArgumentException("Key not recognized locally."))
         }
@@ -381,6 +381,41 @@ class LocalVaultStore(context: Context) {
         return updated
     }
 
+    // --- 7-Day Free Welcome Gift ---
+    fun hasClaimedWelcomeGift(): Boolean =
+        prefs.getBoolean(KEY_WELCOME_GIFT_CLAIMED, false)
+
+    fun markWelcomeGiftClaimed() {
+        prefs.edit().putBoolean(KEY_WELCOME_GIFT_CLAIMED, true).apply()
+    }
+
+    // --- Cloud Sync Tracking (for Admin keys & bonus tasks) ---
+    fun loadUnsyncedKeyHashes(): Set<String> =
+        prefs.getStringSet(KEY_UNSYNCED_KEY_HASHES, emptySet())?.toSet() ?: emptySet()
+
+    fun markKeySyncPending(keyHash: String) {
+        val updated = loadUnsyncedKeyHashes() + keyHash
+        prefs.edit().putStringSet(KEY_UNSYNCED_KEY_HASHES, updated).apply()
+    }
+
+    fun markKeySynced(keyHash: String) {
+        val updated = loadUnsyncedKeyHashes() - keyHash
+        prefs.edit().putStringSet(KEY_UNSYNCED_KEY_HASHES, updated).apply()
+    }
+
+    fun loadUnsyncedBonusIds(): Set<String> =
+        prefs.getStringSet(KEY_UNSYNCED_BONUS_IDS, emptySet())?.toSet() ?: emptySet()
+
+    fun markBonusSyncPending(taskId: String) {
+        val updated = loadUnsyncedBonusIds() + taskId
+        prefs.edit().putStringSet(KEY_UNSYNCED_BONUS_IDS, updated).apply()
+    }
+
+    fun markBonusSynced(taskId: String) {
+        val updated = loadUnsyncedBonusIds() - taskId
+        prefs.edit().putStringSet(KEY_UNSYNCED_BONUS_IDS, updated).apply()
+    }
+
     // --- Custom & Admin Game Routes ---
     fun loadCustomGames(): List<GameRouteItem> =
         decodeGamesJson(prefs.getString(KEY_USER_CUSTOM_GAMES_JSON, "[]") ?: "[]", GameSource.USER_CUSTOM)
@@ -511,6 +546,48 @@ class LocalVaultStore(context: Context) {
         prefs.edit().remove(KEY_WG_PROFILE_JSON).apply()
     }
 
+    // --- Global App Update Popup Cache & Pending Sync Flag ---
+    fun saveUpdatePopupCache(
+        enabled: Boolean,
+        message: String,
+        url: String,
+        updatedAtMs: Long,
+    ) {
+        val obj = JSONObject()
+            .put("enabled", enabled)
+            .put("message", message)
+            .put("url", url)
+            .put("updatedAtMs", updatedAtMs)
+        prefs.edit().putString(KEY_UPDATE_POPUP_JSON, obj.toString()).apply()
+    }
+
+    fun loadUpdatePopupCache(): UpdatePopupCache? {
+        val raw = prefs.getString(KEY_UPDATE_POPUP_JSON, null) ?: return null
+        return runCatching {
+            val o = JSONObject(raw)
+            UpdatePopupCache(
+                enabled = o.optBoolean("enabled", false),
+                message = o.optString("message", ""),
+                url = o.optString("url", ""),
+                updatedAtMs = o.optLong("updatedAtMs", 0L),
+            )
+        }.getOrNull()
+    }
+
+    fun setUpdatePopupSyncPending(pending: Boolean) {
+        prefs.edit().putBoolean(KEY_UPDATE_POPUP_SYNC_PENDING, pending).apply()
+    }
+
+    fun isUpdatePopupSyncPending(): Boolean =
+        prefs.getBoolean(KEY_UPDATE_POPUP_SYNC_PENDING, false)
+
+    data class UpdatePopupCache(
+        val enabled: Boolean,
+        val message: String,
+        val url: String,
+        val updatedAtMs: Long,
+    )
+
     companion object {
         private const val PREFS_NAME = "netfast_local_vault"
         private const val KEY_ADMIN_PW_HASH = "admin_pw_hash"
@@ -524,10 +601,33 @@ class LocalVaultStore(context: Context) {
         private const val KEY_BONUS_TASKS_JSON = "bonus_tasks_json"
         private const val KEY_VISITED_BONUS_IDS = "visited_bonus_ids"
         private const val KEY_CLAIMED_BONUS_IDS = "claimed_bonus_ids"
+        private const val KEY_WELCOME_GIFT_CLAIMED = "welcome_gift_claimed_v1"
+        private const val KEY_UNSYNCED_KEY_HASHES = "unsynced_key_hashes"
+        private const val KEY_UNSYNCED_BONUS_IDS = "unsynced_bonus_ids"
         private const val KEY_USER_CUSTOM_GAMES_JSON = "user_custom_games_json"
         private const val KEY_ADMIN_GAMES_JSON = "admin_games_json"
         private const val KEY_WG_PROFILE_JSON = "wg_profile_json"
+        private const val KEY_UPDATE_POPUP_JSON = "update_popup_json"
+        private const val KEY_UPDATE_POPUP_SYNC_PENDING = "update_popup_sync_pending"
         private const val DAY_MS = 86_400_000L
+
+        val ACTIVATION_KEY_REGEX = Regex("^NF-[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}$")
+
+        /**
+         * Strips invisible/zero-width characters, whitespace, and newlines from pasted keys
+         * and auto-formats compact 18-character NFXXXXXXXXXXXXXXXX strings into NF-XXXX-XXXX-XXXX-XXXX.
+         */
+        fun normalizeActivationKey(raw: String): String {
+            val cleaned = raw
+                .replace(Regex("[\\u200B-\\u200D\\uFEFF\\s]"), "")
+                .uppercase()
+            val stripped = cleaned.replace("-", "")
+            return if (stripped.length == 18 && stripped.startsWith("NF") && stripped.all { it.isLetterOrDigit() }) {
+                "NF-${stripped.substring(2, 6)}-${stripped.substring(6, 10)}-${stripped.substring(10, 14)}-${stripped.substring(14, 18)}"
+            } else {
+                cleaned
+            }
+        }
 
         fun sha256Hex(input: String): String {
             val bytes = MessageDigest.getInstance("SHA-256").digest(input.toByteArray(Charsets.UTF_8))

@@ -19,6 +19,7 @@ import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.MetadataChanges
 import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
@@ -105,14 +106,48 @@ class NetFastRepository(
         )
     }
 
-    fun observeAppSettings(): Flow<AppSettingsModel> = flow {
+    data class SyncDocResult<T>(
+        val value: T,
+        val isFromCache: Boolean,
+    )
+
+    fun observeAppSettings(): Flow<AppSettingsModel> =
+        observeAppSettingsWithMeta().map { it.value }
+
+    fun observeAppSettingsWithMeta(): Flow<SyncDocResult<AppSettingsModel>> = flow {
         val path = "app_settings/config"
         emitAll(
             db.collection("app_settings").document("config")
-                .snapshots()
+                .snapshots(MetadataChanges.INCLUDE)
                 .map { snap ->
-                    snap.toObject(AppSettingsModel::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                        ?: AppSettingsModel()
+                    val parsed = if (snap.exists()) {
+                        runCatching {
+                            val rawPrices = snap.get("planPrices") as? Map<*, *>
+                            val pricesMap = buildMap {
+                                AppSettingsModel.defaultPricesMap().forEach { (k, v) -> put(k, v) }
+                                rawPrices?.forEach { (k, v) ->
+                                    if (k is String && v is String && v.isNotBlank()) put(k, v)
+                                }
+                            }
+                            AppSettingsModel(
+                                id = snap.id,
+                                ownerName = snap.getString("ownerName")?.takeIf { it.isNotBlank() } ?: "ANEES MALIK",
+                                ownerTitle = snap.getString("ownerTitle")?.takeIf { it.isNotBlank() } ?: "Founder, Developer & CEO",
+                                announcement = snap.getString("announcement").orEmpty(),
+                                maintenanceMode = snap.getBoolean("maintenanceMode") ?: false,
+                                planPrices = pricesMap,
+                                cloudFunctionsBaseUrl = snap.getString("cloudFunctionsBaseUrl").orEmpty(),
+                                updatePopupEnabled = snap.getBoolean("updatePopupEnabled") ?: false,
+                                updatePopupMessage = snap.getString("updatePopupMessage").orEmpty(),
+                                updatePopupUrl = snap.getString("updatePopupUrl").orEmpty(),
+                                updatePopupUpdatedAtMs = (snap.get("updatePopupUpdatedAtMs") as? Number)?.toLong() ?: 0L,
+                                updatedAt = snap.getTimestamp("updatedAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE),
+                            )
+                        }.getOrDefault(AppSettingsModel())
+                    } else {
+                        AppSettingsModel()
+                    }
+                    SyncDocResult(value = parsed, isFromCache = snap.metadata.isFromCache)
                 }
                 .catch { error ->
                     handleFlowError(error, OperationType.GET, path)
@@ -121,17 +156,43 @@ class NetFastRepository(
         )
     }
 
+    data class SyncListResult<T>(
+        val items: List<T>,
+        val isFromCache: Boolean,
+    )
+
     // --- Bonus Tasks (Admin-published, visible to all users) ---
-    fun observeBonusTasks(): Flow<List<BonusTaskItem>> = flow {
+    fun observeBonusTasks(): Flow<List<BonusTaskItem>> =
+        observeBonusTasksWithMeta().map { it.items }
+
+    fun observeBonusTasksWithMeta(): Flow<SyncListResult<BonusTaskItem>> = flow {
         val path = "bonus_tasks"
         emitAll(
             db.collection(path)
                 .limit(50)
-                .snapshots()
+                .snapshots(MetadataChanges.INCLUDE)
                 .map { snap ->
-                    snap.toObjects(BonusTaskItem::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                        .filter { it.active && it.url.isNotBlank() && it.rewardKey.isNotBlank() }
-                        .sortedByDescending { it.createdAt?.toDate()?.time ?: 0L }
+                    val items = snap.documents.mapNotNull { doc ->
+                        runCatching {
+                            val title = doc.getString("title").orEmpty()
+                            val url = doc.getString("url").orEmpty()
+                            val rewardKey = doc.getString("rewardKey").orEmpty()
+                            val active = doc.getBoolean("active") ?: true
+                            if (!active || url.isBlank() || rewardKey.isBlank()) return@runCatching null
+                            BonusTaskItem(
+                                id = doc.id,
+                                platform = doc.getString("platform") ?: "YOUTUBE",
+                                title = title,
+                                url = url,
+                                rewardKey = rewardKey,
+                                durationDays = ((doc.get("durationDays") as? Number)?.toInt() ?: 3).coerceIn(1, 3650),
+                                active = active,
+                                createdAt = doc.getTimestamp("createdAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE),
+                                updatedAt = doc.getTimestamp("updatedAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE),
+                            )
+                        }.getOrNull()
+                    }.sortedByDescending { it.createdAt?.toDate()?.time ?: 0L }
+                    SyncListResult(items = items, isFromCache = snap.metadata.isFromCache)
                 }
                 .catch { error ->
                     handleFlowError(error, OperationType.LIST, path)
@@ -143,14 +204,17 @@ class NetFastRepository(
     suspend fun saveBonusTask(task: BonusTaskItem): Result<Unit> {
         val taskId = task.id.ifBlank { "bonus_${System.currentTimeMillis()}" }
         val path = "bonus_tasks/$taskId"
+        val safeTitle = task.title.trim().take(120).ifBlank { "Bonus Task" }.let { if (it.length < 2) "Bonus Task" else it }
+        val safeUrl = task.url.trim().take(500)
+        val safeRewardKey = task.rewardKey.trim().uppercase().take(64)
         return try {
             db.collection("bonus_tasks").document(taskId).set(
                 mapOf(
                     "platform" to task.platform,
-                    "title" to task.title,
-                    "url" to task.url,
-                    "rewardKey" to task.rewardKey,
-                    "durationDays" to task.durationDays.coerceIn(1, 3650),
+                    "title" to safeTitle,
+                    "url" to safeUrl,
+                    "rewardKey" to safeRewardKey,
+                    "durationDays" to task.durationDays.coerceIn(1, 3650).toLong(),
                     "active" to task.active,
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp(),
@@ -237,15 +301,21 @@ class NetFastRepository(
     // --- Cloud Key Sync (works even without Cloud Functions deployed) ---
     suspend fun saveGeneratedKeyDirect(record: PremiumKeyRecord): Result<Unit> {
         val path = "premium_keys/${record.keyHash}"
+        val safeMode = if (record.redemptionMode == KeyRedemptionMode.ONCE_PER_USER) {
+            KeyRedemptionMode.ONCE_PER_USER
+        } else {
+            KeyRedemptionMode.SINGLE_USE
+        }
         return try {
-            db.collection("premium_keys").document(record.keyHash).set(
+            val docRef = db.collection("premium_keys").document(record.keyHash)
+            docRef.set(
                 mapOf(
                     "keyHash" to record.keyHash,
-                    "keyPreview" to record.keyPreview,
+                    "keyPreview" to record.keyPreview.take(64),
                     "plan" to record.plan,
-                    "durationDays" to record.durationDays,
+                    "durationDays" to record.durationDays.coerceIn(1L, 3650L),
                     "status" to "UNUSED",
-                    "redemptionMode" to record.redemptionMode,
+                    "redemptionMode" to safeMode,
                     "redeemedByUsers" to record.redeemedByUsers,
                     "createdAt" to FieldValue.serverTimestamp(),
                 )
@@ -260,7 +330,7 @@ class NetFastRepository(
     }
 
     suspend fun redeemKeyDirect(userId: String, rawKey: String): Result<Pair<String, Int>> {
-        val normalized = rawKey.trim().uppercase()
+        val normalized = LocalVaultStore.normalizeActivationKey(rawKey)
         val keyHash = LocalVaultStore.sha256Hex(normalized)
         val path = "premium_keys/$keyHash"
         return try {
@@ -268,11 +338,12 @@ class NetFastRepository(
                 val keyRef = db.collection("premium_keys").document(keyHash)
                 val keySnap = tx.get(keyRef)
                 if (!keySnap.exists()) {
-                    throw IllegalArgumentException("Activation key not found.")
+                    throw IllegalArgumentException("Activation key not found on server. Ask the owner to verify cloud sync.")
                 }
                 val mode = keySnap.getString("redemptionMode") ?: KeyRedemptionMode.SINGLE_USE
                 val redeemedByUsers = (keySnap.get("redeemedByUsers") as? List<*>)
                     ?.mapNotNull { it as? String }
+                    ?.distinct()
                     ?: emptyList()
                 val status = keySnap.getString("status") ?: "UNUSED"
 
@@ -285,7 +356,7 @@ class NetFastRepository(
                 }
 
                 val plan = keySnap.getString("plan") ?: SubscriptionPlan.THREE_DAYS.code
-                val days = (keySnap.getLong("durationDays") ?: 3L).toInt().coerceIn(1, 3650)
+                val days = ((keySnap.get("durationDays") as? Number)?.toInt() ?: 3).coerceIn(1, 3650)
 
                 val userRef = db.collection("users").document(userId)
                 val userSnap = tx.get(userRef)
@@ -319,6 +390,9 @@ class NetFastRepository(
                     tx.update(
                         userRef,
                         mapOf(
+                            "authUid" to (userSnap.getString("authUid")?.takeIf { it.isNotBlank() } ?: userId),
+                            "userId" to (userSnap.getString("userId")?.takeIf { it.isNotBlank() } ?: userId),
+                            "accountType" to (userSnap.getString("accountType")?.takeIf { it.isNotBlank() } ?: AccountType.GUEST.code),
                             "premiumStatus" to PremiumStatus.PREMIUM.code,
                             "activePlan" to plan,
                             "subscriptionExpiry" to newExpiry,
@@ -406,15 +480,25 @@ class NetFastRepository(
 
     suspend fun adminSaveAppSettingsDirect(settings: AppSettingsModel): Result<Unit> {
         val docPath = "app_settings/config"
+        val safeOwnerName = settings.ownerName.trim().take(80).ifBlank { "ANEES MALIK" }
+        val safeOwnerTitle = settings.ownerTitle.trim().take(80).ifBlank { "Founder, Developer & CEO" }
+        val safeAnnouncement = settings.announcement.trim().take(400)
+        val safeBaseUrl = settings.cloudFunctionsBaseUrl.trim().take(250)
+        val safeUpdateMsg = settings.updatePopupMessage.trim().take(1200)
+        val safeUpdateUrl = settings.updatePopupUrl.trim().take(600)
         return try {
             db.collection("app_settings").document("config").set(
                 mapOf(
-                    "ownerName" to settings.ownerName,
-                    "ownerTitle" to settings.ownerTitle,
-                    "announcement" to settings.announcement,
+                    "ownerName" to safeOwnerName,
+                    "ownerTitle" to safeOwnerTitle,
+                    "announcement" to safeAnnouncement,
                     "maintenanceMode" to settings.maintenanceMode,
                     "planPrices" to settings.planPrices,
-                    "cloudFunctionsBaseUrl" to settings.cloudFunctionsBaseUrl,
+                    "cloudFunctionsBaseUrl" to safeBaseUrl,
+                    "updatePopupEnabled" to settings.updatePopupEnabled,
+                    "updatePopupMessage" to safeUpdateMsg,
+                    "updatePopupUrl" to safeUpdateUrl,
+                    "updatePopupUpdatedAtMs" to settings.updatePopupUpdatedAtMs,
                     "updatedAt" to FieldValue.serverTimestamp(),
                 )
             ).await()

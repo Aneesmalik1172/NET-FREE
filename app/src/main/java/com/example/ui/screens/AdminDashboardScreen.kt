@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -23,9 +24,12 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.SportsEsports
+import androidx.compose.material.icons.filled.SystemUpdateAlt
+import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -66,6 +70,7 @@ import com.example.model.GameRouteItem
 import com.example.model.PremiumKeyRecord
 import com.example.model.SubscriptionPlan
 import com.example.model.UserProfile
+import com.example.ui.components.AppUpdatePopupDialog
 import com.example.ui.components.GlassNavyCard
 import com.example.ui.components.StatusPill
 import com.example.ui.components.TelemetryTile
@@ -89,6 +94,11 @@ fun AdminDashboardScreen(
     appSettings: AppSettingsModel,
     isBusy: Boolean,
     adminMessage: String?,
+    unsyncedKeyHashes: Set<String> = emptySet(),
+    unsyncedBonusIds: Set<String> = emptySet(),
+    unsyncedUpdatePopup: Boolean = false,
+    cloudConnected: Boolean = true,
+    onRetryCloudSync: () -> Unit = {},
     onSearchUsersChange: (String) -> Unit,
     onGenerateKey: (SubscriptionPlan) -> Unit,
     onGenerateCustomDaysKey: (Int) -> Unit = {},
@@ -96,6 +106,7 @@ fun AdminDashboardScreen(
     onDeleteBonusTask: (String) -> Unit = {},
     onSaveAdminGame: (String, String, Int, String) -> Unit = { _, _, _, _ -> },
     onDeleteAdminGame: (String) -> Unit = {},
+    onSaveUpdatePopup: (Boolean, String, String) -> Unit = { _, _, _ -> },
     onActivateDirect: (String, SubscriptionPlan) -> Unit,
     onExtendUser: (String, SubscriptionPlan) -> Unit,
     onRevokeUser: (String) -> Unit,
@@ -106,7 +117,7 @@ fun AdminDashboardScreen(
     val ext = LocalNetFastColors.current
     val context = LocalContext.current
     var selectedTab by remember { mutableIntStateOf(0) }
-    val tabs = listOf("Overview", "Users", "Keys", "Bonus", "Games", "Settings")
+    val tabs = listOf("Overview", "Users", "Keys", "Bonus", "Games", "Updates", "Settings")
 
     Scaffold(
         topBar = {
@@ -172,6 +183,9 @@ fun AdminDashboardScreen(
                     keys = keys,
                     lastGeneratedKey = lastGeneratedKey,
                     isBusy = isBusy,
+                    unsyncedKeyHashes = unsyncedKeyHashes,
+                    cloudConnected = cloudConnected,
+                    onRetryCloudSync = onRetryCloudSync,
                     onGenerateKey = onGenerateKey,
                     onGenerateCustomDaysKey = onGenerateCustomDaysKey,
                     onCopyKey = { copyToClipboard(context, "NET FAST Key", it) },
@@ -187,6 +201,9 @@ fun AdminDashboardScreen(
                     bonusTasks = bonusTasks,
                     lastGeneratedKey = lastGeneratedKey,
                     isBusy = isBusy,
+                    unsyncedBonusIds = unsyncedBonusIds,
+                    cloudConnected = cloudConnected,
+                    onRetryCloudSync = onRetryCloudSync,
                     onSaveBonusTask = onSaveBonusTask,
                     onDeleteBonusTask = onDeleteBonusTask,
                 )
@@ -196,7 +213,15 @@ fun AdminDashboardScreen(
                     onSaveAdminGame = onSaveAdminGame,
                     onDeleteAdminGame = onDeleteAdminGame,
                 )
-                5 -> AdminSettingsTab(
+                5 -> AdminUpdatesTab(
+                    appSettings = appSettings,
+                    isBusy = isBusy,
+                    unsyncedUpdatePopup = unsyncedUpdatePopup,
+                    cloudConnected = cloudConnected,
+                    onRetryCloudSync = onRetryCloudSync,
+                    onSaveUpdatePopup = onSaveUpdatePopup,
+                )
+                6 -> AdminSettingsTab(
                     appSettings = appSettings,
                     isBusy = isBusy,
                     onSave = onSaveAppSettings,
@@ -367,6 +392,9 @@ private fun AdminKeysTab(
     keys: List<PremiumKeyRecord>,
     lastGeneratedKey: GeneratedKeyResult?,
     isBusy: Boolean,
+    unsyncedKeyHashes: Set<String>,
+    cloudConnected: Boolean,
+    onRetryCloudSync: () -> Unit,
     onGenerateKey: (SubscriptionPlan) -> Unit,
     onGenerateCustomDaysKey: (Int) -> Unit,
     onCopyKey: (String) -> Unit,
@@ -391,14 +419,64 @@ private fun AdminKeysTab(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        if (!cloudConnected || unsyncedKeyHashes.isNotEmpty()) {
+            item(key = "keys_sync_warning") {
+                Surface(
+                    color = ext.warning.copy(alpha = 0.14f),
+                    border = BorderStroke(1.dp, ext.warning),
+                    shape = MaterialTheme.shapes.medium,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = if (!cloudConnected) "Cloud Database Offline" else "${unsyncedKeyHashes.size} Key(s) Pending Cloud Sync",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = ext.warning,
+                            )
+                            Text(
+                                text = "Sync keys to cloud before sharing so they unlock Premium on other users' phones.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        OutlinedButton(
+                            onClick = onRetryCloudSync,
+                            enabled = !isBusy,
+                            modifier = Modifier.testTag("admin_keys_retry_sync_button"),
+                        ) {
+                            Text("Sync")
+                        }
+                    }
+                }
+            }
+        }
+
         lastGeneratedKey?.let { generated ->
+            val isPending = generated.keyHash in unsyncedKeyHashes
             item(key = "last_generated_key") {
                 GlassNavyCard(highlightBorder = true) {
-                    Text(
-                        text = "NEW GENERATED KEY (COPY NOW)",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = ext.warning,
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "NEW GENERATED KEY (COPY NOW)",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = ext.warning,
+                        )
+                        StatusPill(
+                            text = if (isPending) "LOCAL ONLY" else "CLOUD LIVE",
+                            color = if (isPending) ext.warning else ext.success,
+                        )
+                    }
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
                         text = generated.rawKey,
@@ -539,8 +617,13 @@ private fun AdminKeysTab(
                         )
                     }
                     StatusPill(
-                        text = if (key.isSharedPerUser) "1x/USER" else key.status,
+                        text = when {
+                            key.keyHash in unsyncedKeyHashes -> "LOCAL ONLY"
+                            key.isSharedPerUser -> "1x/USER"
+                            else -> key.status
+                        },
                         color = when {
+                            key.keyHash in unsyncedKeyHashes -> ext.warning
                             key.isSharedPerUser -> ext.accentCyan
                             key.status == "UNUSED" -> ext.accentBlue
                             else -> ext.success
@@ -557,6 +640,9 @@ private fun AdminBonusTab(
     bonusTasks: List<BonusTaskItem>,
     lastGeneratedKey: GeneratedKeyResult?,
     isBusy: Boolean,
+    unsyncedBonusIds: Set<String>,
+    cloudConnected: Boolean,
+    onRetryCloudSync: () -> Unit,
     onSaveBonusTask: (BonusPlatform, String, String, String, Int) -> Unit,
     onDeleteBonusTask: (String) -> Unit,
 ) {
@@ -572,6 +658,44 @@ private fun AdminBonusTab(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        if (!cloudConnected || unsyncedBonusIds.isNotEmpty()) {
+            item(key = "bonus_sync_warning") {
+                Surface(
+                    color = ext.warning.copy(alpha = 0.14f),
+                    border = BorderStroke(1.dp, ext.warning),
+                    shape = MaterialTheme.shapes.medium,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = if (!cloudConnected) "Cloud Database Offline" else "${unsyncedBonusIds.size} Bonus Task(s) Pending Sync",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = ext.warning,
+                            )
+                            Text(
+                                text = "Sync bonus tasks to cloud so every user sees them on their phone.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        OutlinedButton(
+                            onClick = onRetryCloudSync,
+                            enabled = !isBusy,
+                            modifier = Modifier.testTag("admin_bonus_retry_sync_button"),
+                        ) {
+                            Text("Sync")
+                        }
+                    }
+                }
+            }
+        }
         item {
             GlassNavyCard(highlightBorder = true) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -730,9 +854,9 @@ private fun AdminBonusTab(
                                 color = ext.accentBlue,
                             )
                             Text(
-                                text = "Key: ${task.rewardKey} (${task.durationDays}d)",
+                                text = "Key: ${task.rewardKey} (${task.durationDays}d) • ${if (task.id in unsyncedBonusIds) "LOCAL ONLY" else "LIVE FOR ALL"}",
                                 style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                color = if (task.id in unsyncedBonusIds) ext.warning else ext.success,
                             )
                         }
                         IconButton(
@@ -935,6 +1059,222 @@ private fun AdminGamesTab(
                                 tint = ext.danger,
                             )
                         }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AdminUpdatesTab(
+    appSettings: AppSettingsModel,
+    isBusy: Boolean,
+    unsyncedUpdatePopup: Boolean,
+    cloudConnected: Boolean,
+    onRetryCloudSync: () -> Unit,
+    onSaveUpdatePopup: (Boolean, String, String) -> Unit,
+) {
+    val ext = LocalNetFastColors.current
+    var popupEnabled by remember(appSettings.updatePopupUpdatedAtMs, appSettings.updatePopupEnabled) {
+        mutableStateOf(appSettings.updatePopupEnabled)
+    }
+    var updateMessage by remember(appSettings.updatePopupUpdatedAtMs, appSettings.updatePopupMessage) {
+        mutableStateOf(appSettings.updatePopupMessage)
+    }
+    var updateUrl by remember(appSettings.updatePopupUpdatedAtMs, appSettings.updatePopupUrl) {
+        mutableStateOf(appSettings.updatePopupUrl)
+    }
+    var showPreviewDialog by remember { mutableStateOf(false) }
+
+    val statusText = when {
+        unsyncedUpdatePopup -> "LOCAL ONLY"
+        appSettings.hasActiveUpdatePopup -> "LIVE ON ALL DEVICES"
+        else -> "POPUP OFF"
+    }
+    val statusColor = when {
+        unsyncedUpdatePopup -> ext.warning
+        appSettings.hasActiveUpdatePopup -> ext.success
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+
+    if (showPreviewDialog) {
+        AppUpdatePopupDialog(
+            message = updateMessage.ifBlank { "Write your update message to preview how users will see it." },
+            updateUrl = updateUrl,
+            onLater = { showPreviewDialog = false },
+            onLinkUnavailable = { showPreviewDialog = false },
+        )
+    }
+
+    LazyColumn(
+        modifier = Modifier.testTag("admin_updates_list"),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        item {
+            GlassNavyCard(highlightBorder = appSettings.hasActiveUpdatePopup || unsyncedUpdatePopup) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                        Icon(
+                            imageVector = Icons.Filled.SystemUpdateAlt,
+                            contentDescription = null,
+                            tint = ext.accentBlue,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "UPDATE POPUP BROADCAST",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = ext.accentBlue,
+                        )
+                    }
+                    StatusPill(text = statusText, color = statusColor)
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = if (cloudConnected) {
+                        "Publish an update popup to ALL users on every device. Each time any user opens the app, your message appears with an Update button (link stays hidden inside) and a Later button."
+                    } else {
+                        "Cloud database offline on this build. Connect to sync update popups across all user phones."
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+
+                if (unsyncedUpdatePopup) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    OutlinedButton(
+                        onClick = onRetryCloudSync,
+                        enabled = !isBusy,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("admin_update_retry_sync_button"),
+                    ) {
+                        Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Retry Cloud Sync")
+                    }
+                }
+            }
+        }
+
+        item {
+            GlassNavyCard {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Show Popup on App Open",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Text(
+                            text = if (popupEnabled) "Users will see this popup on every launch." else "Popup is hidden from users.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(
+                        checked = popupEnabled,
+                        onCheckedChange = { popupEnabled = it },
+                        modifier = Modifier.testTag("admin_update_popup_toggle"),
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                OutlinedTextField(
+                    value = updateMessage,
+                    onValueChange = { updateMessage = it.take(1200) },
+                    label = { Text("Update Message (shown to all users)") },
+                    placeholder = { Text("e.g. New version available! Faster connection, lower ping & bug fixes.") },
+                    minLines = 4,
+                    maxLines = 8,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("admin_update_message_input"),
+                )
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                OutlinedTextField(
+                    value = updateUrl,
+                    onValueChange = { updateUrl = it.take(600) },
+                    label = { Text("Update Link (hidden inside Update button)") },
+                    placeholder = { Text("https://example.com/netfast-latest.apk") },
+                    leadingIcon = { Icon(Icons.Filled.Link, contentDescription = null) },
+                    singleLine = true,
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = JetBrainsMonoFontFamily),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("admin_update_url_input"),
+                )
+
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = "Only your message text is visible to users. The raw link opens silently when they tap Update.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                val canSave = !isBusy && (!popupEnabled || (updateMessage.isNotBlank() && updateUrl.isNotBlank()))
+                Button(
+                    onClick = { onSaveUpdatePopup(popupEnabled, updateMessage, updateUrl) },
+                    enabled = canSave,
+                    colors = ButtonDefaults.buttonColors(containerColor = ext.accentBlue),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("admin_save_update_popup_button"),
+                ) {
+                    Text(
+                        text = if (isBusy) "BROADCASTING..." else if (popupEnabled) "SAVE & BROADCAST UPDATE" else "SAVE (POPUP OFF)",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    OutlinedButton(
+                        onClick = { showPreviewDialog = true },
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("admin_preview_update_popup_button"),
+                    ) {
+                        Icon(Icons.Filled.Visibility, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Preview Popup")
+                    }
+
+                    OutlinedButton(
+                        onClick = {
+                            popupEnabled = false
+                            onSaveUpdatePopup(false, updateMessage, updateUrl)
+                        },
+                        enabled = !isBusy && (appSettings.updatePopupEnabled || popupEnabled),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("admin_disable_update_popup_button"),
+                    ) {
+                        Text("Turn Off")
                     }
                 }
             }
