@@ -115,6 +115,13 @@ data class PremiumKeyRecord(
     val isSharedPerUser: Boolean get() = redemptionMode == KeyRedemptionMode.ONCE_PER_USER
 }
 
+data class BuiltInPackageKey(
+    val plan: SubscriptionPlan,
+    val rawKey: String,
+    val durationDays: Int,
+    val isRedeemedOnThisDevice: Boolean = false,
+)
+
 @Keep
 @IgnoreExtraProperties
 data class AppSettingsModel(
@@ -169,10 +176,12 @@ enum class BonusPlatform(
     val defaultTaskTitle: String,
 ) {
     YOUTUBE("YOUTUBE", "YouTube", "Subscribe to Our YouTube Channel"),
+    TELEGRAM("TELEGRAM", "Telegram", "Follow Our Telegram Channel"),
+    WHATSAPP("WHATSAPP", "WhatsApp", "Join Our WhatsApp Group"),
+    WEBSITE("WEBSITE", "Website", "Visit Our Official Website"),
     FACEBOOK("FACEBOOK", "Facebook", "Follow Our Facebook Page"),
     TIKTOK("TIKTOK", "TikTok", "Follow Our TikTok Profile"),
     INSTAGRAM("INSTAGRAM", "Instagram", "Follow Us on Instagram"),
-    WHATSAPP("WHATSAPP", "WhatsApp", "Join Our WhatsApp Channel"),
     OTHER("OTHER", "Other Link", "Visit Link & Claim Bonus Key");
 
     companion object {

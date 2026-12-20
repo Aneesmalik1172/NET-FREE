@@ -260,9 +260,9 @@ fun PremiumLiveTimerCard(
             } else {
                 Text(
                     text = if (expiryMs != null) {
-                        "Your Premium pass has expired. Claim your 7-day gift (if available) or activate a key to unlock."
+                        "Your Premium pass has expired. Claim your 1-day gift (if available) or activate a key to unlock."
                     } else {
-                        "No active Premium timer yet. Claim your 7-Day Free Gift in Bonus or enter an activation key."
+                        "No active Premium timer yet. Claim your 1-Day Free Gift in Bonus or enter an activation key."
                     },
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,

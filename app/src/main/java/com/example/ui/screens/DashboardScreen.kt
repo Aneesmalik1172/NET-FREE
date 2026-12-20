@@ -934,7 +934,7 @@ fun DashboardScreen(
             onDismissRequest = onDismissPremiumExpiredDialog,
             title = {
                 Text(
-                    text = if (!welcomeGiftClaimed) "Claim Your 7-Day Free Gift" else "Premium Pass Expired",
+                    text = if (!welcomeGiftClaimed) "Claim Your 1-Day Free Gift" else "Premium Pass Expired",
                     style = MaterialTheme.typography.headlineMedium,
                 )
             },
@@ -945,7 +945,7 @@ fun DashboardScreen(
                 ) {
                     Text(
                         text = if (!welcomeGiftClaimed) {
-                            "An active Premium pass is required to start Optimize & Boost. Claim your 7-Day Free Welcome Gift in the Bonus section to unlock everything right away, or contact the owner below."
+                            "An active Premium pass is required to start Optimize & Boost. Claim your 1-Day Free Welcome Gift in the Bonus section to unlock everything right away, or contact the owner below."
                         } else if (expiredOnce) {
                             "Your time-limited Premium pass has expired, so optimization cannot connect right now. Contact the owner below to get a new key or activate one inside Premium."
                         } else {
@@ -967,7 +967,7 @@ fun DashboardScreen(
                     ) {
                         Icon(Icons.Filled.CardGiftcard, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text(if (!welcomeGiftClaimed) "Claim 7-Day Gift (Bonus)" else "Open Bonus Gifts")
+                        Text(if (!welcomeGiftClaimed) "Claim 1-Day Gift (Bonus)" else "Open Bonus Gifts")
                     }
                     OutlinedButton(
                         onClick = {

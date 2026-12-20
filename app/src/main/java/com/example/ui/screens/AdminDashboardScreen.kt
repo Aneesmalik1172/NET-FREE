@@ -24,7 +24,6 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Link
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.SportsEsports
@@ -60,14 +59,13 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
-import com.example.data.GeneratedKeyResult
 import com.example.model.AdminAuditLog
 import com.example.model.AppSettingsModel
 import com.example.model.BonusPlatform
 import com.example.model.BonusTaskItem
+import com.example.model.BuiltInPackageKey
 import com.example.model.DashboardStatistics
 import com.example.model.GameRouteItem
-import com.example.model.PremiumKeyRecord
 import com.example.model.SubscriptionPlan
 import com.example.model.UserProfile
 import com.example.ui.components.AppUpdatePopupDialog
@@ -86,22 +84,14 @@ fun AdminDashboardScreen(
     statistics: DashboardStatistics,
     users: List<UserProfile>,
     userSearchQuery: String,
-    keys: List<PremiumKeyRecord>,
-    lastGeneratedKey: GeneratedKeyResult?,
+    builtInPackageKeys: List<BuiltInPackageKey> = emptyList(),
     bonusTasks: List<BonusTaskItem> = emptyList(),
     adminGames: List<GameRouteItem> = emptyList(),
     auditLogs: List<AdminAuditLog>,
     appSettings: AppSettingsModel,
     isBusy: Boolean,
     adminMessage: String?,
-    unsyncedKeyHashes: Set<String> = emptySet(),
-    unsyncedBonusIds: Set<String> = emptySet(),
-    unsyncedUpdatePopup: Boolean = false,
-    cloudConnected: Boolean = true,
-    onRetryCloudSync: () -> Unit = {},
     onSearchUsersChange: (String) -> Unit,
-    onGenerateKey: (SubscriptionPlan) -> Unit,
-    onGenerateCustomDaysKey: (Int) -> Unit = {},
     onSaveBonusTask: (BonusPlatform, String, String, String, Int) -> Unit = { _, _, _, _, _ -> },
     onDeleteBonusTask: (String) -> Unit = {},
     onSaveAdminGame: (String, String, Int, String) -> Unit = { _, _, _, _ -> },
@@ -180,30 +170,20 @@ fun AdminDashboardScreen(
                     onRevokeUser = onRevokeUser,
                 )
                 2 -> AdminKeysTab(
-                    keys = keys,
-                    lastGeneratedKey = lastGeneratedKey,
-                    isBusy = isBusy,
-                    unsyncedKeyHashes = unsyncedKeyHashes,
-                    cloudConnected = cloudConnected,
-                    onRetryCloudSync = onRetryCloudSync,
-                    onGenerateKey = onGenerateKey,
-                    onGenerateCustomDaysKey = onGenerateCustomDaysKey,
+                    builtInPackageKeys = builtInPackageKeys,
+                    appSettings = appSettings,
                     onCopyKey = { copyToClipboard(context, "NET FAST Key", it) },
-                    onShareKey = { raw ->
+                    onShareKey = { pkgName, raw ->
                         val intent = Intent(Intent.ACTION_SEND).apply {
                             type = "text/plain"
-                            putExtra(Intent.EXTRA_TEXT, "NET FAST Premium Activation Key: $raw")
+                            putExtra(Intent.EXTRA_TEXT, "NET FAST Premium ($pkgName) Activation Key: $raw")
                         }
                         context.startActivity(Intent.createChooser(intent, "Share Activation Key"))
                     },
                 )
                 3 -> AdminBonusTab(
                     bonusTasks = bonusTasks,
-                    lastGeneratedKey = lastGeneratedKey,
                     isBusy = isBusy,
-                    unsyncedBonusIds = unsyncedBonusIds,
-                    cloudConnected = cloudConnected,
-                    onRetryCloudSync = onRetryCloudSync,
                     onSaveBonusTask = onSaveBonusTask,
                     onDeleteBonusTask = onDeleteBonusTask,
                 )
@@ -216,9 +196,6 @@ fun AdminDashboardScreen(
                 5 -> AdminUpdatesTab(
                     appSettings = appSettings,
                     isBusy = isBusy,
-                    unsyncedUpdatePopup = unsyncedUpdatePopup,
-                    cloudConnected = cloudConnected,
-                    onRetryCloudSync = onRetryCloudSync,
                     onSaveUpdatePopup = onSaveUpdatePopup,
                 )
                 6 -> AdminSettingsTab(
@@ -389,246 +366,119 @@ private fun AdminUsersTab(
 
 @Composable
 private fun AdminKeysTab(
-    keys: List<PremiumKeyRecord>,
-    lastGeneratedKey: GeneratedKeyResult?,
-    isBusy: Boolean,
-    unsyncedKeyHashes: Set<String>,
-    cloudConnected: Boolean,
-    onRetryCloudSync: () -> Unit,
-    onGenerateKey: (SubscriptionPlan) -> Unit,
-    onGenerateCustomDaysKey: (Int) -> Unit,
+    builtInPackageKeys: List<BuiltInPackageKey>,
+    appSettings: AppSettingsModel,
     onCopyKey: (String) -> Unit,
-    onShareKey: (String) -> Unit,
+    onShareKey: (String, String) -> Unit,
 ) {
     val ext = LocalNetFastColors.current
-    var selectedPlan by remember { mutableStateOf(SubscriptionPlan.THREE_WEEKS) }
-    var customDaysText by remember { mutableStateOf("2") }
-    var filterStatus by remember { mutableStateOf("ALL") }
-
-    val visibleKeys = keys.filter { record ->
-        when (filterStatus) {
-            "1x/USER" -> record.isSharedPerUser
-            "UNUSED" -> !record.isSharedPerUser && record.status == "UNUSED"
-            "REDEEMED" -> !record.isSharedPerUser && record.status == "REDEEMED"
-            else -> true
-        }
-    }
 
     LazyColumn(
         modifier = Modifier.testTag("admin_keys_list"),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        if (!cloudConnected || unsyncedKeyHashes.isNotEmpty()) {
-            item(key = "keys_sync_warning") {
-                Surface(
-                    color = ext.warning.copy(alpha = 0.14f),
-                    border = BorderStroke(1.dp, ext.warning),
-                    shape = MaterialTheme.shapes.medium,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(12.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = if (!cloudConnected) "Cloud Database Offline" else "${unsyncedKeyHashes.size} Key(s) Pending Cloud Sync",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = ext.warning,
-                            )
-                            Text(
-                                text = "Sync keys to cloud before sharing so they unlock Premium on other users' phones.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        Spacer(modifier = Modifier.width(8.dp))
-                        OutlinedButton(
-                            onClick = onRetryCloudSync,
-                            enabled = !isBusy,
-                            modifier = Modifier.testTag("admin_keys_retry_sync_button"),
-                        ) {
-                            Text("Sync")
-                        }
-                    }
-                }
-            }
-        }
-
-        lastGeneratedKey?.let { generated ->
-            val isPending = generated.keyHash in unsyncedKeyHashes
-            item(key = "last_generated_key") {
-                GlassNavyCard(highlightBorder = true) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = "NEW GENERATED KEY (COPY NOW)",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = ext.warning,
-                        )
-                        StatusPill(
-                            text = if (isPending) "LOCAL ONLY" else "CLOUD LIVE",
-                            color = if (isPending) ext.warning else ext.success,
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = generated.rawKey,
-                        style = MaterialTheme.typography.headlineMedium.copy(fontFamily = JetBrainsMonoFontFamily),
-                        color = ext.accentBlue,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.testTag("admin_generated_key_value"),
+        item {
+            GlassNavyCard(highlightBorder = true) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = Icons.Filled.Key,
+                        contentDescription = null,
+                        tint = ext.accentBlue,
+                        modifier = Modifier.size(20.dp),
                     )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(onClick = { onCopyKey(generated.rawKey) }, modifier = Modifier.weight(1f)) {
-                            Icon(Icons.Filled.ContentCopy, contentDescription = null)
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Copy")
-                        }
-                        OutlinedButton(onClick = { onShareKey(generated.rawKey) }, modifier = Modifier.weight(1f)) {
-                            Icon(Icons.Filled.Share, contentDescription = null)
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Share")
-                        }
-                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "READY-TO-USE PACKAGE KEYS",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = ext.accentBlue,
+                    )
                 }
-            }
-        }
-
-        item {
-            GlassNavyCard(highlightBorder = true) {
-                Text("GENERATE 1-TIME PLAN KEY", style = MaterialTheme.typography.labelLarge, color = ext.accentBlue)
-                Spacer(modifier = Modifier.height(8.dp))
-                PlanChipsRow(selected = selectedPlan, onSelect = { selectedPlan = it })
-                Spacer(modifier = Modifier.height(10.dp))
-                Button(
-                    onClick = { onGenerateKey(selectedPlan) },
-                    enabled = !isBusy,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
-                        .testTag("admin_generate_key_button"),
-                    colors = ButtonDefaults.buttonColors(containerColor = ext.accentBlue),
-                ) {
-                    Text("GENERATE ${selectedPlan.displayName.uppercase()} KEY", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
-                }
-            }
-        }
-
-        item {
-            GlassNavyCard(highlightBorder = true) {
-                Text("GENERATE SHARED KEY (1x PER USER ID)", style = MaterialTheme.typography.labelLarge, color = ext.accentCyan)
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
-                    text = "Select or type any days (e.g., 1, 2, 3, 7). All users can use this same key once per User ID — never twice on the same ID.",
+                    text = "All premium package keys are pre-generated and work on every phone with zero sync required. Each user can redeem each key exactly 1 time per device — reusing it shows expired/already redeemed.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                Spacer(modifier = Modifier.height(8.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    listOf(1, 2, 3, 5, 10).forEach { d ->
-                        FilterChip(
-                            selected = customDaysText.toIntOrNull() == d,
-                            onClick = { customDaysText = d.toString() },
-                            label = { Text("${d}d") },
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                }
-                Spacer(modifier = Modifier.height(8.dp))
-                OutlinedTextField(
-                    value = customDaysText,
-                    onValueChange = { value -> customDaysText = value.filter { it.isDigit() }.take(4) },
-                    label = { Text("Custom Days (1 - 3650)") },
-                    singleLine = true,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("admin_custom_days_input"),
-                )
-                Spacer(modifier = Modifier.height(10.dp))
-                val parsedDays = customDaysText.toIntOrNull() ?: 0
-                Button(
-                    onClick = { onGenerateCustomDaysKey(parsedDays) },
-                    enabled = !isBusy && parsedDays in 1..3650,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
-                        .testTag("admin_generate_custom_key_button"),
-                    colors = ButtonDefaults.buttonColors(containerColor = ext.accentBlue),
-                ) {
-                    val label = if (parsedDays in 1..3650) {
-                        if (parsedDays == 1) "GENERATE SHARED 1-DAY KEY" else "GENERATE SHARED $parsedDays-DAY KEY"
-                    } else {
-                        "ENTER VALID DAYS (1-3650)"
-                    }
-                    Text(label, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
-                }
             }
         }
 
-        item {
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                listOf("ALL", "1x/USER", "UNUSED", "REDEEMED").forEach { st ->
-                    FilterChip(
-                        selected = filterStatus == st,
-                        onClick = { filterStatus = st },
-                        label = { Text(st) },
-                    )
-                }
-            }
-        }
-
-        items(visibleKeys, key = { it.keyHash.ifBlank { it.keyPreview } }) { key ->
-            Surface(
-                shape = MaterialTheme.shapes.medium,
-                color = ext.cardBackground,
-                border = BorderStroke(1.dp, ext.cardBorder),
-                modifier = Modifier.fillMaxWidth(),
+        items(builtInPackageKeys, key = { it.plan.code }) { pkgKey ->
+            GlassNavyCard(
+                highlightBorder = !pkgKey.isRedeemedOnThisDevice,
+                modifier = Modifier.testTag("admin_package_key_card_${pkgKey.plan.code}"),
             ) {
                 Row(
-                    modifier = Modifier.padding(12.dp),
+                    modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = key.keyPreview,
-                            style = MaterialTheme.typography.titleMedium.copy(fontFamily = JetBrainsMonoFontFamily),
+                            text = "${pkgKey.plan.displayName} Pass (${pkgKey.durationDays} Days)",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
                         )
-                        val usageDesc = if (key.isSharedPerUser) {
-                            "Shared 1x/User • Used by ${key.redeemedByUsers.size} users"
-                        } else {
-                            key.redeemedBy ?: "Single-use unused"
-                        }
                         Text(
-                            text = "${SubscriptionPlan.fromCode(key.plan).displayName} (${key.durationDays}d) • $usageDesc",
-                            style = MaterialTheme.typography.bodyMedium,
+                            text = "Price: ${appSettings.priceFor(pkgKey.plan)} • Works on all phones (1x/device)",
+                            style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                     StatusPill(
-                        text = when {
-                            key.keyHash in unsyncedKeyHashes -> "LOCAL ONLY"
-                            key.isSharedPerUser -> "1x/USER"
-                            else -> key.status
-                        },
-                        color = when {
-                            key.keyHash in unsyncedKeyHashes -> ext.warning
-                            key.isSharedPerUser -> ext.accentCyan
-                            key.status == "UNUSED" -> ext.accentBlue
-                            else -> ext.success
-                        },
+                        text = if (pkgKey.isRedeemedOnThisDevice) "USED HERE" else "1x / DEVICE",
+                        color = if (pkgKey.isRedeemedOnThisDevice) ext.warning else ext.success,
                     )
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                Surface(
+                    shape = MaterialTheme.shapes.small,
+                    color = ext.accentBlue.copy(alpha = 0.08f),
+                    border = BorderStroke(1.dp, ext.accentBlue.copy(alpha = 0.4f)),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = pkgKey.rawKey,
+                        style = MaterialTheme.typography.titleLarge.copy(fontFamily = JetBrainsMonoFontFamily),
+                        fontWeight = FontWeight.Bold,
+                        color = ext.accentBlue,
+                        modifier = Modifier
+                            .padding(horizontal = 12.dp, vertical = 10.dp)
+                            .testTag("admin_package_key_value_${pkgKey.plan.code}"),
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Button(
+                        onClick = { onCopyKey(pkgKey.rawKey) },
+                        colors = ButtonDefaults.buttonColors(containerColor = ext.accentBlue),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("admin_copy_key_${pkgKey.plan.code}"),
+                    ) {
+                        Icon(Icons.Filled.ContentCopy, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Copy Key", fontWeight = FontWeight.Bold)
+                    }
+                    OutlinedButton(
+                        onClick = { onShareKey(pkgKey.plan.displayName, pkgKey.rawKey) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("admin_share_key_${pkgKey.plan.code}"),
+                    ) {
+                        Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Share")
+                    }
                 }
             }
         }
@@ -638,11 +488,7 @@ private fun AdminKeysTab(
 @Composable
 private fun AdminBonusTab(
     bonusTasks: List<BonusTaskItem>,
-    lastGeneratedKey: GeneratedKeyResult?,
     isBusy: Boolean,
-    unsyncedBonusIds: Set<String>,
-    cloudConnected: Boolean,
-    onRetryCloudSync: () -> Unit,
     onSaveBonusTask: (BonusPlatform, String, String, String, Int) -> Unit,
     onDeleteBonusTask: (String) -> Unit,
 ) {
@@ -650,62 +496,24 @@ private fun AdminBonusTab(
     var selectedPlatform by remember { mutableStateOf(BonusPlatform.YOUTUBE) }
     var taskTitle by remember { mutableStateOf(BonusPlatform.YOUTUBE.defaultTaskTitle) }
     var taskUrl by remember { mutableStateOf("") }
-    var rewardKey by remember { mutableStateOf(lastGeneratedKey?.rawKey ?: "") }
-    var durationDaysText by remember { mutableStateOf((lastGeneratedKey?.durationDays ?: 3).toString()) }
+    var rewardKey by remember { mutableStateOf("") }
+    var durationDaysText by remember { mutableStateOf("1") }
 
     LazyColumn(
         modifier = Modifier.testTag("admin_bonus_list"),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        if (!cloudConnected || unsyncedBonusIds.isNotEmpty()) {
-            item(key = "bonus_sync_warning") {
-                Surface(
-                    color = ext.warning.copy(alpha = 0.14f),
-                    border = BorderStroke(1.dp, ext.warning),
-                    shape = MaterialTheme.shapes.medium,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(12.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = if (!cloudConnected) "Cloud Database Offline" else "${unsyncedBonusIds.size} Bonus Task(s) Pending Sync",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = ext.warning,
-                            )
-                            Text(
-                                text = "Sync bonus tasks to cloud so every user sees them on their phone.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        Spacer(modifier = Modifier.width(8.dp))
-                        OutlinedButton(
-                            onClick = onRetryCloudSync,
-                            enabled = !isBusy,
-                            modifier = Modifier.testTag("admin_bonus_retry_sync_button"),
-                        ) {
-                            Text("Sync")
-                        }
-                    }
-                }
-            }
-        }
         item {
             GlassNavyCard(highlightBorder = true) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Filled.CardGiftcard, contentDescription = null, tint = ext.accentBlue, modifier = Modifier.size(20.dp))
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text("SUBSCRIBERS & BONUS TASKS", style = MaterialTheme.typography.labelLarge, color = ext.accentBlue)
+                    Text("ADD BONUS TASK", style = MaterialTheme.typography.labelLarge, color = ext.accentBlue)
                 }
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
-                    text = "Add your YouTube, Facebook, TikTok, Instagram, or WhatsApp link and enter a reward key below. When saved, all users will see it in the Bonus section to subscribe/follow and unlock free time-limited Premium.",
+                    text = "YouTube (2d), Telegram (2d), WhatsApp (1d), and Website (1d) are preloaded automatically. Add extra bonus tasks below anytime.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -759,7 +567,7 @@ private fun AdminBonusTab(
                 OutlinedTextField(
                     value = rewardKey,
                     onValueChange = { rewardKey = it.uppercase() },
-                    label = { Text("Reward Key (NF-XXXX-XXXX-XXXX-XXXX or Bonus Key)") },
+                    label = { Text("Bonus Reward Key (e.g. NF-BNXX-1DAY-...)") },
                     leadingIcon = { Icon(Icons.Filled.Key, contentDescription = null) },
                     singleLine = true,
                     textStyle = MaterialTheme.typography.bodyLarge.copy(fontFamily = JetBrainsMonoFontFamily),
@@ -767,18 +575,6 @@ private fun AdminBonusTab(
                         .fillMaxWidth()
                         .testTag("admin_bonus_key_input"),
                 )
-                if (lastGeneratedKey != null) {
-                    Spacer(modifier = Modifier.height(6.dp))
-                    OutlinedButton(
-                        onClick = {
-                            rewardKey = lastGeneratedKey.rawKey
-                            durationDaysText = lastGeneratedKey.durationDays.toString()
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text("Use Last Generated Key (${lastGeneratedKey.durationDays}d)")
-                    }
-                }
                 Spacer(modifier = Modifier.height(8.dp))
                 OutlinedTextField(
                     value = durationDaysText,
@@ -790,7 +586,7 @@ private fun AdminBonusTab(
                         .testTag("admin_bonus_days_input"),
                 )
                 Spacer(modifier = Modifier.height(12.dp))
-                val parsedDays = durationDaysText.toIntOrNull()?.coerceIn(1, 3650) ?: 3
+                val parsedDays = durationDaysText.toIntOrNull()?.coerceIn(1, 3650) ?: 1
                 Button(
                     onClick = {
                         onSaveBonusTask(selectedPlatform, taskTitle, taskUrl, rewardKey, parsedDays)
@@ -800,12 +596,12 @@ private fun AdminBonusTab(
                     enabled = !isBusy && taskUrl.isNotBlank() && rewardKey.trim().length >= 4,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(48.dp)
+                        .heightIn(min = 48.dp)
                         .testTag("admin_bonus_save_button"),
                     colors = ButtonDefaults.buttonColors(containerColor = ext.accentBlue),
                 ) {
                     Text(
-                        text = if (isBusy) "SAVING..." else "SAVE & PUBLISH TO ALL USERS",
+                        text = if (isBusy) "SAVING..." else "SAVE BONUS TASK",
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.Bold,
                     )
@@ -815,7 +611,7 @@ private fun AdminBonusTab(
 
         item {
             Text(
-                text = "PUBLISHED BONUS TASKS (${bonusTasks.size})",
+                text = "ACTIVE BONUS TASKS (${bonusTasks.size})",
                 style = MaterialTheme.typography.labelLarge,
                 color = ext.accentBlue,
             )
@@ -824,7 +620,7 @@ private fun AdminBonusTab(
         if (bonusTasks.isEmpty()) {
             item {
                 Text(
-                    text = "No bonus tasks published yet.",
+                    text = "No bonus tasks configured.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -854,9 +650,9 @@ private fun AdminBonusTab(
                                 color = ext.accentBlue,
                             )
                             Text(
-                                text = "Key: ${task.rewardKey} (${task.durationDays}d) • ${if (task.id in unsyncedBonusIds) "LOCAL ONLY" else "LIVE FOR ALL"}",
+                                text = "Key: ${task.rewardKey} (${task.durationDays}d) • ACTIVE",
                                 style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
-                                color = if (task.id in unsyncedBonusIds) ext.warning else ext.success,
+                                color = ext.success,
                             )
                         }
                         IconButton(
@@ -1070,9 +866,6 @@ private fun AdminGamesTab(
 private fun AdminUpdatesTab(
     appSettings: AppSettingsModel,
     isBusy: Boolean,
-    unsyncedUpdatePopup: Boolean,
-    cloudConnected: Boolean,
-    onRetryCloudSync: () -> Unit,
     onSaveUpdatePopup: (Boolean, String, String) -> Unit,
 ) {
     val ext = LocalNetFastColors.current
@@ -1087,16 +880,8 @@ private fun AdminUpdatesTab(
     }
     var showPreviewDialog by remember { mutableStateOf(false) }
 
-    val statusText = when {
-        unsyncedUpdatePopup -> "LOCAL ONLY"
-        appSettings.hasActiveUpdatePopup -> "LIVE ON ALL DEVICES"
-        else -> "POPUP OFF"
-    }
-    val statusColor = when {
-        unsyncedUpdatePopup -> ext.warning
-        appSettings.hasActiveUpdatePopup -> ext.success
-        else -> MaterialTheme.colorScheme.onSurfaceVariant
-    }
+    val statusText = if (appSettings.hasActiveUpdatePopup) "POPUP ACTIVE" else "POPUP OFF"
+    val statusColor = if (appSettings.hasActiveUpdatePopup) ext.success else MaterialTheme.colorScheme.onSurfaceVariant
 
     if (showPreviewDialog) {
         AppUpdatePopupDialog(
@@ -1113,7 +898,7 @@ private fun AdminUpdatesTab(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item {
-            GlassNavyCard(highlightBorder = appSettings.hasActiveUpdatePopup || unsyncedUpdatePopup) {
+            GlassNavyCard(highlightBorder = appSettings.hasActiveUpdatePopup) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -1128,7 +913,7 @@ private fun AdminUpdatesTab(
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = "UPDATE POPUP BROADCAST",
+                            text = "APP UPDATE POPUP",
                             style = MaterialTheme.typography.labelLarge,
                             color = ext.accentBlue,
                         )
@@ -1137,30 +922,10 @@ private fun AdminUpdatesTab(
                 }
                 Spacer(modifier = Modifier.height(8.dp))
                 Text(
-                    text = if (cloudConnected) {
-                        "Publish an update popup to ALL users on every device. Each time any user opens the app, your message appears with an Update button (link stays hidden inside) and a Later button."
-                    } else {
-                        "Cloud database offline on this build. Connect to sync update popups across all user phones."
-                    },
+                    text = "Configure an update popup that appears on every app open. Only your message is shown — the link stays hidden inside the Update button.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-
-                if (unsyncedUpdatePopup) {
-                    Spacer(modifier = Modifier.height(10.dp))
-                    OutlinedButton(
-                        onClick = onRetryCloudSync,
-                        enabled = !isBusy,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                            .testTag("admin_update_retry_sync_button"),
-                    ) {
-                        Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Retry Cloud Sync")
-                    }
-                }
             }
         }
 

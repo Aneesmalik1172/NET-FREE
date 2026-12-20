@@ -168,6 +168,7 @@ private fun NetFastNavHost(
     val history by mainViewModel.subscriptionHistory.collectAsStateWithLifecycle()
     val bonusTasks by mainViewModel.bonusTasks.collectAsStateWithLifecycle()
     val visitedBonusIds by mainViewModel.visitedBonusTaskIds.collectAsStateWithLifecycle()
+    val visitedBonusTimestamps by mainViewModel.visitedBonusTimestamps.collectAsStateWithLifecycle()
     val claimedBonusIds by mainViewModel.claimedBonusTaskIds.collectAsStateWithLifecycle()
     val welcomeGiftClaimed by mainViewModel.welcomeGiftClaimed.collectAsStateWithLifecycle()
     val hasUnclaimedBonusGift by mainViewModel.hasUnclaimedBonusGift.collectAsStateWithLifecycle()
@@ -477,6 +478,7 @@ private fun NetFastNavHost(
                             userProfile = userProfile,
                             bonusTasks = bonusTasks,
                             visitedTaskIds = visitedBonusIds,
+                            visitedTaskTimestamps = visitedBonusTimestamps,
                             claimedTaskIds = claimedBonusIds,
                             welcomeGiftClaimed = welcomeGiftClaimed,
                             onClaimWelcomeGift = mainViewModel::claimWelcomeGift,
@@ -534,6 +536,11 @@ private fun NetFastNavHost(
                             },
                             onNavigateToBonus = { navigateTopLevel(ROUTE_BONUS) },
                             onNavigateToPremium = { navigateTopLevel(ROUTE_PREMIUM) },
+                            onSpeakGuide = mainViewModel::speakManual,
+                            onStopVoice = mainViewModel::stopVoice,
+                            onLinkUnavailable = { msg ->
+                                scope.launch { snackbarHostState.showSnackbar(msg) }
+                            },
                         )
                     }
 
@@ -581,18 +588,17 @@ private fun NetFastNavHost(
                         val stats by sharedAdminViewModel.statistics.collectAsStateWithLifecycle()
                         val users by sharedAdminViewModel.filteredUsers.collectAsStateWithLifecycle()
                         val query by sharedAdminViewModel.userSearchQuery.collectAsStateWithLifecycle()
-                        val keys by sharedAdminViewModel.keys.collectAsStateWithLifecycle()
-                        val lastKey by sharedAdminViewModel.lastGeneratedKey.collectAsStateWithLifecycle()
+                        val builtInKeys by sharedAdminViewModel.builtInPackageKeys.collectAsStateWithLifecycle()
                         val adminBonusTasks by sharedAdminViewModel.bonusTasks.collectAsStateWithLifecycle()
                         val adminGames by sharedAdminViewModel.adminGames.collectAsStateWithLifecycle()
                         val logs by sharedAdminViewModel.auditLogs.collectAsStateWithLifecycle()
                         val adminSettings by sharedAdminViewModel.appSettings.collectAsStateWithLifecycle()
                         val isBusy by sharedAdminViewModel.isBusy.collectAsStateWithLifecycle()
                         val adminMsg by sharedAdminViewModel.adminMessage.collectAsStateWithLifecycle()
-                        val unsyncedKeyHashes by sharedAdminViewModel.unsyncedKeyHashes.collectAsStateWithLifecycle()
-                        val unsyncedBonusIds by sharedAdminViewModel.unsyncedBonusIds.collectAsStateWithLifecycle()
-                        val unsyncedUpdatePopup by sharedAdminViewModel.unsyncedUpdatePopup.collectAsStateWithLifecycle()
-                        val cloudConnected by sharedAdminViewModel.cloudConnected.collectAsStateWithLifecycle()
+
+                        LaunchedEffect(Unit) {
+                            sharedAdminViewModel.refreshLocalAdminData()
+                        }
 
                         DisposableEffect(Unit) {
                             onDispose {
@@ -605,22 +611,14 @@ private fun NetFastNavHost(
                             statistics = stats,
                             users = users,
                             userSearchQuery = query,
-                            keys = keys,
-                            lastGeneratedKey = lastKey,
+                            builtInPackageKeys = builtInKeys,
                             bonusTasks = adminBonusTasks,
                             adminGames = adminGames,
                             auditLogs = logs,
                             appSettings = adminSettings,
                             isBusy = isBusy,
                             adminMessage = adminMsg,
-                            unsyncedKeyHashes = unsyncedKeyHashes,
-                            unsyncedBonusIds = unsyncedBonusIds,
-                            unsyncedUpdatePopup = unsyncedUpdatePopup,
-                            cloudConnected = cloudConnected,
-                            onRetryCloudSync = { sharedAdminViewModel.retryPendingCloudSync(silent = false) },
                             onSearchUsersChange = sharedAdminViewModel::setUserSearchQuery,
-                            onGenerateKey = sharedAdminViewModel::generateKey,
-                            onGenerateCustomDaysKey = sharedAdminViewModel::generateCustomDaysKey,
                             onSaveBonusTask = sharedAdminViewModel::saveBonusTask,
                             onDeleteBonusTask = sharedAdminViewModel::deleteBonusTask,
                             onSaveAdminGame = sharedAdminViewModel::saveAdminGame,

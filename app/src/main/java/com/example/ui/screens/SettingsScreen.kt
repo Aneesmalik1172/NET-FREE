@@ -32,6 +32,7 @@ import androidx.compose.material.icons.filled.MonitorHeart
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Policy
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
@@ -60,6 +61,7 @@ import androidx.compose.ui.unit.dp
 import com.example.model.DnsPreset
 import com.example.model.UserProfile
 import com.example.security.UserAppPreferences
+import com.example.ui.components.AppUpdateGuideDialog
 import com.example.ui.components.GlassNavyCard
 import com.example.ui.components.PremiumLiveTimerCard
 import com.example.ui.components.PremiumTimerButton
@@ -67,6 +69,7 @@ import com.example.ui.components.PremiumTimerDialog
 import com.example.ui.components.StatusPill
 import com.example.ui.components.UserIdCopyCard
 import com.example.ui.theme.LocalNetFastColors
+import java.util.Locale
 
 @Composable
 fun SettingsScreen(
@@ -87,6 +90,9 @@ fun SettingsScreen(
     onUserIdCopied: () -> Unit,
     onNavigateToBonus: () -> Unit = {},
     onNavigateToPremium: () -> Unit = {},
+    onSpeakGuide: (String, Locale) -> Unit = { _, _ -> },
+    onStopVoice: () -> Unit = {},
+    onLinkUnavailable: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val ext = LocalNetFastColors.current
@@ -95,6 +101,7 @@ fun SettingsScreen(
     var showDnsDialog by remember { mutableStateOf(false) }
     var showLanguageDialog by remember { mutableStateOf(false) }
     var showTimerDialog by remember { mutableStateOf(false) }
+    var showUpdateGuideDialog by remember { mutableStateOf(false) }
     var showLegalDialog by remember { mutableStateOf<Pair<String, String>?>(null) }
 
     // Hidden Triple-Tap Lock (opens Owner Admin Login — never authenticates directly)
@@ -275,6 +282,38 @@ fun SettingsScreen(
             }
         }
 
+        // App Updates & Bilingual Voice Update Guide
+        item {
+            GlassNavyCard(highlightBorder = true) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("APP UPDATES", style = MaterialTheme.typography.labelLarge, color = ext.accentBlue)
+                    StatusPill(text = "EN / اردو", color = ext.success)
+                }
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = "If the app stops working or shows any issue, check for the latest update anytime — includes English & Urdu voice guide.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                Button(
+                    onClick = { showUpdateGuideDialog = true },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("settings_update_button"),
+                ) {
+                    Icon(Icons.Filled.SystemUpdate, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Update App (Check Latest)", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+
         // Legal & About
         item {
             GlassNavyCard {
@@ -431,6 +470,15 @@ fun SettingsScreen(
             onDismiss = { showTimerDialog = false },
             onGoToBonus = onNavigateToBonus,
             onGoToPremium = onNavigateToPremium,
+        )
+    }
+
+    if (showUpdateGuideDialog) {
+        AppUpdateGuideDialog(
+            onDismiss = { showUpdateGuideDialog = false },
+            onSpeakGuide = onSpeakGuide,
+            onStopVoice = onStopVoice,
+            onLinkUnavailable = onLinkUnavailable,
         )
     }
 

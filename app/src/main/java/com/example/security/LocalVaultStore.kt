@@ -4,6 +4,7 @@ import android.content.Context
 import com.example.model.AccountType
 import com.example.model.BonusPlatform
 import com.example.model.BonusTaskItem
+import com.example.model.BuiltInPackageKey
 import com.example.model.GameRouteItem
 import com.example.model.GameSource
 import com.example.model.KeyRedemptionMode
@@ -191,8 +192,42 @@ class LocalVaultStore(context: Context) {
     fun loadLocalKeyRecords(): List<PremiumKeyRecord> =
         loadLocalKeysInternal().map { it.record }
 
+    fun loadBuiltInPackageKeys(): List<BuiltInPackageKey> {
+        val redeemedHashes = loadRedeemedBuiltInKeyHashes()
+        return PRE_GENERATED_PACKAGE_KEYS.map { item ->
+            item.copy(isRedeemedOnThisDevice = sha256Hex(item.rawKey) in redeemedHashes)
+        }
+    }
+
+    fun loadRedeemedBuiltInKeyHashes(): Set<String> =
+        prefs.getStringSet(KEY_REDEEMED_BUILTIN_KEY_HASHES, emptySet())?.toSet() ?: emptySet()
+
+    fun findBuiltInPackageKey(rawKey: String): BuiltInPackageKey? {
+        val normalized = normalizeActivationKey(rawKey)
+        return PRE_GENERATED_PACKAGE_KEYS.firstOrNull {
+            normalizeActivationKey(it.rawKey) == normalized
+        }
+    }
+
+    fun redeemBuiltInPackageKey(rawKey: String): Result<Pair<String, Int>> {
+        val match = findBuiltInPackageKey(rawKey)
+            ?: return Result.failure(IllegalArgumentException("Key not recognized."))
+        val hash = sha256Hex(match.rawKey)
+        val redeemed = loadRedeemedBuiltInKeyHashes()
+        if (hash in redeemed) {
+            return Result.failure(
+                IllegalStateException("This key is expired or has already been redeemed on this device.")
+            )
+        }
+        prefs.edit().putStringSet(KEY_REDEEMED_BUILTIN_KEY_HASHES, redeemed + hash).apply()
+        return Result.success(match.plan.code to match.durationDays)
+    }
+
     fun findLocalKeyDuration(rawKey: String): Int? {
         val normalized = normalizeActivationKey(rawKey)
+        findBuiltInPackageKey(normalized)?.let { return it.durationDays }
+        DEFAULT_BONUS_TASKS.firstOrNull { normalizeActivationKey(it.rewardKey) == normalized }
+            ?.let { return it.durationDays }
         return loadLocalKeysInternal()
             .firstOrNull { normalizeActivationKey(it.rawKey) == normalized }
             ?.record?.durationDays?.toInt()
@@ -200,16 +235,19 @@ class LocalVaultStore(context: Context) {
 
     fun redeemLocalKey(userId: String, rawKey: String): Result<Pair<String, Int>> {
         val normalized = normalizeActivationKey(rawKey)
+        if (findBuiltInPackageKey(normalized) != null) {
+            return redeemBuiltInPackageKey(normalized)
+        }
         val list = loadLocalKeysInternal().toMutableList()
         val idx = list.indexOfFirst { normalizeActivationKey(it.rawKey) == normalized }
         if (idx < 0) {
-            return Result.failure(IllegalArgumentException("Key not recognized locally."))
+            return Result.failure(IllegalArgumentException("Invalid key. Please check and try again."))
         }
         val entry = list[idx]
         val now = System.currentTimeMillis()
         if (entry.record.isSharedPerUser) {
             if (userId in entry.record.redeemedByUsers) {
-                return Result.failure(IllegalStateException("This shared key has already been used on your User ID."))
+                return Result.failure(IllegalStateException("This key is expired or has already been redeemed on this device."))
             }
             val updatedUsers = entry.record.redeemedByUsers + userId
             list[idx] = entry.copy(
@@ -225,7 +263,7 @@ class LocalVaultStore(context: Context) {
         }
 
         if (entry.record.status == "REDEEMED") {
-            return Result.failure(IllegalStateException("This activation key has already been redeemed."))
+            return Result.failure(IllegalStateException("This key is expired or has already been redeemed on this device."))
         }
         list[idx] = entry.copy(
             record = entry.record.copy(
@@ -310,7 +348,7 @@ class LocalVaultStore(context: Context) {
 
     fun loadBonusTasks(): List<BonusTaskItem> {
         val raw = prefs.getString(KEY_BONUS_TASKS_JSON, "[]") ?: "[]"
-        return runCatching {
+        val stored = runCatching {
             val arr = JSONArray(raw)
             buildList {
                 for (i in 0 until arr.length()) {
@@ -322,7 +360,7 @@ class LocalVaultStore(context: Context) {
                             title = o.optString("title"),
                             url = o.optString("url"),
                             rewardKey = o.optString("rewardKey"),
-                            durationDays = o.optInt("durationDays", 3),
+                            durationDays = o.optInt("durationDays", 1),
                             active = o.optBoolean("active", true),
                             createdAt = Timestamp(Date(o.optLong("createdAtMs", System.currentTimeMillis()))),
                         )
@@ -330,11 +368,18 @@ class LocalVaultStore(context: Context) {
                 }
             }
         }.getOrDefault(emptyList())
+        val deletedDefaults = prefs.getStringSet(KEY_DELETED_DEFAULT_BONUS_IDS, emptySet())?.toSet() ?: emptySet()
+        val activeDefaults = DEFAULT_BONUS_TASKS.filterNot { it.id in deletedDefaults }
+        return (activeDefaults + stored)
+            .distinctBy { it.id }
+            .filter { it.active }
     }
 
     fun saveBonusTasks(tasks: List<BonusTaskItem>) {
+        val defaultIds = DEFAULT_BONUS_TASKS.map { it.id }.toSet()
+        val customOnly = tasks.filterNot { it.id in defaultIds }
         val arr = JSONArray()
-        tasks.forEach { t ->
+        customOnly.forEach { t ->
             arr.put(
                 JSONObject()
                     .put("id", t.id)
@@ -351,25 +396,57 @@ class LocalVaultStore(context: Context) {
     }
 
     fun addOrUpdateBonusTask(task: BonusTaskItem): List<BonusTaskItem> {
-        val list = loadBonusTasks().filterNot { it.id == task.id }.toMutableList()
-        list.add(0, task)
-        saveBonusTasks(list)
-        return list
+        val defaultIds = DEFAULT_BONUS_TASKS.map { it.id }.toSet()
+        if (task.id in defaultIds) {
+            val deleted = (prefs.getStringSet(KEY_DELETED_DEFAULT_BONUS_IDS, emptySet())?.toSet() ?: emptySet()) - task.id
+            prefs.edit().putStringSet(KEY_DELETED_DEFAULT_BONUS_IDS, deleted).apply()
+        }
+        val currentCustom = loadBonusTasks().filterNot { it.id in defaultIds || it.id == task.id }.toMutableList()
+        currentCustom.add(0, task)
+        saveBonusTasks(currentCustom)
+        return loadBonusTasks()
     }
 
     fun deleteBonusTask(taskId: String): List<BonusTaskItem> {
-        val list = loadBonusTasks().filterNot { it.id == taskId }
-        saveBonusTasks(list)
-        return list
+        val defaultIds = DEFAULT_BONUS_TASKS.map { it.id }.toSet()
+        if (taskId in defaultIds) {
+            val deleted = (prefs.getStringSet(KEY_DELETED_DEFAULT_BONUS_IDS, emptySet())?.toSet() ?: emptySet()) + taskId
+            prefs.edit().putStringSet(KEY_DELETED_DEFAULT_BONUS_IDS, deleted).apply()
+        } else {
+            val list = loadBonusTasks().filterNot { it.id == taskId }
+            saveBonusTasks(list)
+        }
+        return loadBonusTasks()
     }
 
     fun loadVisitedBonusIds(): Set<String> =
         prefs.getStringSet(KEY_VISITED_BONUS_IDS, emptySet())?.toSet() ?: emptySet()
 
-    fun markBonusVisited(taskId: String): Set<String> {
-        val updated = loadVisitedBonusIds() + taskId
-        prefs.edit().putStringSet(KEY_VISITED_BONUS_IDS, updated).apply()
-        return updated
+    fun loadVisitedBonusTimestamps(): Map<String, Long> {
+        val raw = prefs.getString(KEY_VISITED_BONUS_TIMESTAMPS_JSON, "{}") ?: "{}"
+        return runCatching {
+            val obj = JSONObject(raw)
+            buildMap {
+                val keys = obj.keys()
+                while (keys.hasNext()) {
+                    val k = keys.next()
+                    put(k, obj.optLong(k, 0L))
+                }
+            }
+        }.getOrDefault(emptyMap())
+    }
+
+    fun markBonusVisited(taskId: String, visitedAtMs: Long = System.currentTimeMillis()): Set<String> {
+        val updatedIds = loadVisitedBonusIds() + taskId
+        val updatedTimestamps = loadVisitedBonusTimestamps().toMutableMap()
+        updatedTimestamps[taskId] = visitedAtMs
+        val obj = JSONObject()
+        updatedTimestamps.forEach { (id, ts) -> obj.put(id, ts) }
+        prefs.edit()
+            .putStringSet(KEY_VISITED_BONUS_IDS, updatedIds)
+            .putString(KEY_VISITED_BONUS_TIMESTAMPS_JSON, obj.toString())
+            .apply()
+        return updatedIds
     }
 
     fun loadClaimedBonusIds(): Set<String> =
@@ -381,7 +458,7 @@ class LocalVaultStore(context: Context) {
         return updated
     }
 
-    // --- 7-Day Free Welcome Gift ---
+    // --- 1-Day Free Welcome Gift ---
     fun hasClaimedWelcomeGift(): Boolean =
         prefs.getBoolean(KEY_WELCOME_GIFT_CLAIMED, false)
 
@@ -600,7 +677,10 @@ class LocalVaultStore(context: Context) {
         private const val KEY_LOCAL_KEYS_JSON = "local_keys_json"
         private const val KEY_BONUS_TASKS_JSON = "bonus_tasks_json"
         private const val KEY_VISITED_BONUS_IDS = "visited_bonus_ids"
+        private const val KEY_VISITED_BONUS_TIMESTAMPS_JSON = "visited_bonus_timestamps_json"
+        private const val KEY_DELETED_DEFAULT_BONUS_IDS = "deleted_default_bonus_ids"
         private const val KEY_CLAIMED_BONUS_IDS = "claimed_bonus_ids"
+        private const val KEY_REDEEMED_BUILTIN_KEY_HASHES = "redeemed_builtin_key_hashes"
         private const val KEY_WELCOME_GIFT_CLAIMED = "welcome_gift_claimed_v1"
         private const val KEY_UNSYNCED_KEY_HASHES = "unsynced_key_hashes"
         private const val KEY_UNSYNCED_BONUS_IDS = "unsynced_bonus_ids"
@@ -611,7 +691,64 @@ class LocalVaultStore(context: Context) {
         private const val KEY_UPDATE_POPUP_SYNC_PENDING = "update_popup_sync_pending"
         private const val DAY_MS = 86_400_000L
 
+        const val BONUS_CLAIM_DELAY_MS = 5_000L
+
         val ACTIVATION_KEY_REGEX = Regex("^NF-[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}$")
+
+        /**
+         * Pre-generated universal keys for every premium package.
+         * Same key works on every phone, and each device can redeem each key only ONCE.
+         */
+        val PRE_GENERATED_PACKAGE_KEYS: List<BuiltInPackageKey> = listOf(
+            BuiltInPackageKey(SubscriptionPlan.THREE_DAYS, "NF-3DAY-7K9M-2P4X-8Q6R", 3),
+            BuiltInPackageKey(SubscriptionPlan.ONE_WEEK, "NF-1WEK-5N8R-3V7C-9M2T", 7),
+            BuiltInPackageKey(SubscriptionPlan.TWO_WEEKS, "NF-2WEK-4H6J-8L2W-5P9Z", 14),
+            BuiltInPackageKey(SubscriptionPlan.THREE_WEEKS, "NF-3WEK-9C3D-6F8Y-2B7K", 21),
+            BuiltInPackageKey(SubscriptionPlan.SIX_WEEKS, "NF-6WEK-8G5T-4M9N-3X6Q", 42),
+            BuiltInPackageKey(SubscriptionPlan.ONE_YEAR, "NF-1YER-6R2W-9K4V-7J8M", 365),
+        )
+
+        /**
+         * Built-in bonus tasks visible to all users immediately on every device.
+         */
+        val DEFAULT_BONUS_TASKS: List<BonusTaskItem> = listOf(
+            BonusTaskItem(
+                id = "default_yt_mrbasic",
+                platform = BonusPlatform.YOUTUBE.code,
+                title = "Subscribe YouTube Channel",
+                url = "https://www.youtube.com/@mrbasic-1",
+                rewardKey = "NF-BNYT-2DAY-8K4M-7P9X",
+                durationDays = 2,
+                active = true,
+            ),
+            BonusTaskItem(
+                id = "default_tg_goviral",
+                platform = BonusPlatform.TELEGRAM.code,
+                title = "Follow Telegram Channel",
+                url = "https://t.me/goviraltelegram",
+                rewardKey = "NF-BNTG-2DAY-5V3N-9R6W",
+                durationDays = 2,
+                active = true,
+            ),
+            BonusTaskItem(
+                id = "default_wa_group",
+                platform = BonusPlatform.WHATSAPP.code,
+                title = "Join WhatsApp Group",
+                url = "https://chat.whatsapp.com/DI3nCr59HnBJZbxzfUfw2p?s=cl&p=a&iam=2",
+                rewardKey = "NF-BNWA-1DAY-4C7Q-2J8L",
+                durationDays = 1,
+                active = true,
+            ),
+            BonusTaskItem(
+                id = "default_web_amtool",
+                platform = BonusPlatform.WEBSITE.code,
+                title = "Visit Official Website",
+                url = "https://amtool.lovable.app/",
+                rewardKey = "NF-BNWB-1DAY-6H9T-3M5K",
+                durationDays = 1,
+                active = true,
+            ),
+        )
 
         /**
          * Strips invisible/zero-width characters, whitespace, and newlines from pasted keys

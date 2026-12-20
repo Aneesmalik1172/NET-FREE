@@ -541,23 +541,24 @@ class NetFastComprehensiveTest {
     }
 
     @Test
-    fun `admin keys tab generates custom days single-use keys`() {
-        var requestedCustomDays: Int? = null
+    fun `admin keys tab displays pre-generated universal keys for every package without generation or sync`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val vault = LocalVaultStore(context)
+        val builtInKeys = vault.loadBuiltInPackageKeys()
+        assertEquals(SubscriptionPlan.purchasablePlans.size, builtInKeys.size)
+
         composeRule.setContent {
             NetFastTheme(darkTheme = false) {
                 AdminDashboardScreen(
                     statistics = DashboardStatistics(),
                     users = emptyList(),
                     userSearchQuery = "",
-                    keys = emptyList(),
-                    lastGeneratedKey = null,
+                    builtInPackageKeys = builtInKeys,
                     auditLogs = emptyList(),
                     appSettings = AppSettingsModel(),
                     isBusy = false,
                     adminMessage = null,
                     onSearchUsersChange = {},
-                    onGenerateKey = {},
-                    onGenerateCustomDaysKey = { requestedCustomDays = it },
                     onActivateDirect = { _, _ -> },
                     onExtendUser = { _, _ -> },
                     onRevokeUser = {},
@@ -569,11 +570,137 @@ class NetFastComprehensiveTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("admin_tab_keys").performClick()
         composeRule.waitForIdle()
+
+        // No key generation or sync buttons
+        composeRule.onNodeWithTag("admin_generate_key_button").assertDoesNotExist()
+        composeRule.onNodeWithTag("admin_generate_custom_key_button").assertDoesNotExist()
+        composeRule.onNodeWithTag("admin_keys_retry_sync_button").assertDoesNotExist()
+
+        // Verify every package key is listed with Copy button
+        val firstKey = builtInKeys.first()
+        composeRule.onNodeWithTag("admin_package_key_value_${firstKey.plan.code}")
+            .assertTextEquals(firstKey.rawKey)
+        composeRule.onNodeWithTag("admin_copy_key_${firstKey.plan.code}").assertIsDisplayed()
         composeRule.onNodeWithTag("admin_keys_list")
-            .performScrollToNode(hasTestTag("admin_generate_custom_key_button"))
-        composeRule.onNodeWithTag("admin_custom_days_input").performTextReplacement("5")
-        composeRule.onNodeWithTag("admin_generate_custom_key_button").performClick()
-        assertEquals(5, requestedCustomDays)
+            .performScrollToNode(hasTestTag("admin_package_key_card_${SubscriptionPlan.ONE_YEAR.code}"))
+        composeRule.onNodeWithTag("admin_package_key_value_${SubscriptionPlan.ONE_YEAR.code}").assertIsDisplayed()
+    }
+
+    @Test
+    fun `universal pre-generated package keys work once per device and reject repeat redemption`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val vault = LocalVaultStore(context)
+        val keys = vault.loadBuiltInPackageKeys()
+        assertEquals(SubscriptionPlan.purchasablePlans.size, keys.size)
+
+        val threeDayKey = keys.first { it.plan == SubscriptionPlan.THREE_DAYS }
+        val firstRedeem = vault.redeemLocalKey("NETFAST-PHONE000001", threeDayKey.rawKey)
+        assertTrue("First redemption on device must succeed", firstRedeem.isSuccess)
+        assertEquals(3, firstRedeem.getOrNull()?.second)
+
+        val secondRedeem = vault.redeemLocalKey("NETFAST-PHONE000001", threeDayKey.rawKey)
+        assertTrue("Second redemption on same device must fail", secondRedeem.isFailure)
+        assertTrue(
+            "Error message must explain expired or already redeemed",
+            secondRedeem.exceptionOrNull()?.message?.contains("expired", ignoreCase = true) == true ||
+                secondRedeem.exceptionOrNull()?.message?.contains("already", ignoreCase = true) == true,
+        )
+        assertTrue(vault.loadBuiltInPackageKeys().first { it.plan == SubscriptionPlan.THREE_DAYS }.isRedeemedOnThisDevice)
+    }
+
+    @Test
+    fun `default bonus tasks preload exact YouTube Telegram WhatsApp Website links and days`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val vault = LocalVaultStore(context)
+        val tasks = vault.loadBonusTasks()
+
+        val yt = tasks.firstOrNull { it.url == "https://www.youtube.com/@mrbasic-1" }
+        val tg = tasks.firstOrNull { it.url == "https://t.me/goviraltelegram" }
+        val wa = tasks.firstOrNull { it.url == "https://chat.whatsapp.com/DI3nCr59HnBJZbxzfUfw2p?s=cl&p=a&iam=2" }
+        val web = tasks.firstOrNull { it.url == "https://amtool.lovable.app/" }
+
+        assertTrue("YouTube bonus must exist", yt != null && yt.durationDays == 2)
+        assertTrue("Telegram bonus must exist", tg != null && tg.durationDays == 2)
+        assertTrue("WhatsApp bonus must exist", wa != null && wa.durationDays == 1)
+        assertTrue("Website bonus must exist", web != null && web.durationDays == 1)
+    }
+
+    @Test
+    fun `bonus task hides timer wording during silent delay and unlocks claim button later`() {
+        val sampleTask = BonusTaskItem(
+            id = "bonus_timer_test",
+            platform = BonusPlatform.TELEGRAM.code,
+            title = "Follow Telegram Channel",
+            url = "https://t.me/goviraltelegram",
+            rewardKey = "NF-BNTG-2DAY-5V3N-9R6W",
+            durationDays = 2,
+            active = true,
+        )
+        val now = System.currentTimeMillis()
+        composeRule.setContent {
+            NetFastTheme(darkTheme = false) {
+                BonusScreen(
+                    userProfile = UserProfile(userId = "NETFAST-TIMERBONUS01"),
+                    bonusTasks = listOf(sampleTask),
+                    visitedTaskIds = setOf("bonus_timer_test"),
+                    visitedTaskTimestamps = mapOf("bonus_timer_test" to now),
+                    claimDelayMs = 5_000L,
+                    claimedTaskIds = emptySet(),
+                    onVisitTask = {},
+                    onClaimTask = {},
+                    onKeyCopied = {},
+                    onLinkUnavailable = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("bonus_tasks_list")
+            .performScrollToNode(hasTestTag("bonus_verifying_bonus_timer_test"))
+        composeRule.onNodeWithTag("bonus_verifying_bonus_timer_test").assertIsDisplayed()
+        composeRule.onNodeWithTag("bonus_claim_task_bonus_timer_test").assertDoesNotExist()
+        // Ensure no countdown or "5 seconds" text is ever shown to the user
+        composeRule.onNodeWithText("5 seconds", substring = true, ignoreCase = true).assertDoesNotExist()
+        composeRule.onNodeWithText("unlocks in", substring = true, ignoreCase = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun `settings update button opens bilingual English and Urdu guide dialog with voice controls`() {
+        var spokenLocale: java.util.Locale? = null
+        composeRule.setContent {
+            NetFastTheme(darkTheme = false) {
+                SettingsScreen(
+                    userProfile = UserProfile(userId = "NETFAST-UPDTEST0001"),
+                    preferences = UserAppPreferences(),
+                    onSetDarkTheme = {},
+                    onSetLanguage = {},
+                    onSetNotifications = {},
+                    onSetBackgroundMonitoring = {},
+                    onSetAutoDnsBenchmark = {},
+                    onSetStabilityAlerts = {},
+                    onSetDnsPreset = {},
+                    onSetCustomDns = { _, _ -> },
+                    onNavigateToAbout = {},
+                    onOpenAdminLogin = {},
+                    onUserIdCopied = {},
+                    onSpeakGuide = { _, locale -> spokenLocale = locale },
+                    onStopVoice = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("settings_list")
+            .performScrollToNode(hasTestTag("settings_update_button"))
+        composeRule.onNodeWithTag("settings_update_button").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("settings_update_guide_dialog").assertIsDisplayed()
+        composeRule.onNodeWithText("App Update Guide").assertIsDisplayed()
+        composeRule.onNodeWithText("ایپ اپ ڈیٹ گائیڈ").assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_check_update_web_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("update_guide_listen_en_button").performClick()
+        assertEquals(java.util.Locale.US, spokenLocale)
+        composeRule.onNodeWithTag("update_guide_listen_ur_button").performClick()
+        assertEquals("ur", spokenLocale?.language)
     }
 
     @Test
@@ -657,15 +784,12 @@ class NetFastComprehensiveTest {
                     statistics = DashboardStatistics(),
                     users = emptyList(),
                     userSearchQuery = "",
-                    keys = emptyList(),
-                    lastGeneratedKey = null,
                     bonusTasks = emptyList(),
                     auditLogs = emptyList(),
                     appSettings = AppSettingsModel(),
                     isBusy = false,
                     adminMessage = null,
                     onSearchUsersChange = {},
-                    onGenerateKey = {},
                     onSaveBonusTask = { platform, _, url, key, days ->
                         savedPlatform = platform
                         savedUrl = url
@@ -765,7 +889,7 @@ class NetFastComprehensiveTest {
     }
 
     @Test
-    fun `admin viewmodel generates both plan and shared custom keys reliably`() = runBlocking {
+    fun `admin viewmodel exposes all pre-generated universal package keys and saves bonus tasks`() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val vault = LocalVaultStore(context)
         val vm = AdminViewModel(
@@ -775,24 +899,10 @@ class NetFastComprehensiveTest {
             currentDeviceUserId = "NETFAST-ADMINCHECK01",
         )
 
-        vm.generateKey(SubscriptionPlan.THREE_DAYS)
-        repeat(20) {
-            if (vm.lastGeneratedKey.value != null && !vm.isBusy.value) return@repeat
-            delay(25L)
-        }
-        val planResult = vm.lastGeneratedKey.value
-        assertTrue("Plan key should be generated cleanly", planResult != null && planResult.rawKey.startsWith("NF-"))
-        assertEquals(3, planResult?.durationDays)
-
-        vm.generateCustomDaysKey(7)
-        repeat(20) {
-            if (vm.lastGeneratedKey.value?.durationDays == 7 && !vm.isBusy.value) return@repeat
-            delay(25L)
-        }
-        val sharedResult = vm.lastGeneratedKey.value
-        assertTrue("Shared key should be generated cleanly", sharedResult != null && sharedResult.rawKey.startsWith("NF-"))
-        assertEquals(7, sharedResult?.durationDays)
-        assertTrue(vm.keys.value.any { it.keyHash == sharedResult?.keyHash && it.isSharedPerUser })
+        val pkgKeys = vm.builtInPackageKeys.value
+        assertEquals(SubscriptionPlan.purchasablePlans.size, pkgKeys.size)
+        assertTrue(pkgKeys.all { LocalVaultStore.ACTIVATION_KEY_REGEX.matches(it.rawKey) })
+        assertTrue(vm.bonusTasks.value.size >= 4)
     }
 
     @Test
@@ -877,14 +987,11 @@ class NetFastComprehensiveTest {
                     statistics = DashboardStatistics(),
                     users = emptyList(),
                     userSearchQuery = "",
-                    keys = emptyList(),
-                    lastGeneratedKey = null,
                     auditLogs = emptyList(),
                     appSettings = AppSettingsModel(),
                     isBusy = false,
                     adminMessage = null,
                     onSearchUsersChange = {},
-                    onGenerateKey = {},
                     onSaveAdminGame = { title, host, port, _ -> publishedGame = Triple(title, host, port) },
                     onActivateDirect = { _, _ -> },
                     onExtendUser = { _, _ -> },
@@ -1109,14 +1216,11 @@ class NetFastComprehensiveTest {
                     statistics = DashboardStatistics(),
                     users = emptyList(),
                     userSearchQuery = "",
-                    keys = emptyList(),
-                    lastGeneratedKey = null,
                     auditLogs = emptyList(),
                     appSettings = AppSettingsModel(),
                     isBusy = false,
                     adminMessage = null,
                     onSearchUsersChange = {},
-                    onGenerateKey = {},
                     onSaveUpdatePopup = { enabled, msg, url ->
                         savedEnabled = enabled
                         savedMsg = msg

@@ -63,14 +63,14 @@ object UserManualCatalog {
             titleEn = "5. Free Bonus Keys (Easy Social Tasks)",
             titleUr = "5۔ مفت بونس کیز (آسان سوشل ٹاسکس)",
             stepsEn = listOf(
-                "Every new user receives a 7-Day Free Welcome Gift at the top of the 'Bonus' tab. Claim it right away to unlock full NET FAST Premium for 7 days.",
-                "Look for the small gift badge on the Bonus button whenever a welcome gift or new owner bonus task is waiting to be claimed.",
-                "Tap 'OPEN & COMPLETE TASK' on any social task (YouTube, Facebook, TikTok, Instagram, or WhatsApp), return to reveal your free reward key, and tap 'CLAIM & UNLOCK PREMIUM'.",
+                "Every new user receives a 1-Day Free Welcome Gift at the top of the 'Bonus' tab. Claim it right away to unlock NET FAST Premium for 1 day.",
+                "Look for the small gift badge on the Bonus button whenever a welcome gift or unclaimed bonus task is waiting.",
+                "Subscribe on YouTube (2 days), follow on Telegram (2 days), join WhatsApp (1 day), or visit our Website (1 day), then come back here to unlock and claim your bonus.",
             ),
             stepsUr = listOf(
-                "ہر نئے صارف کو 'Bonus' ٹیب کے اوپر 7 دن کا مفت ویلکم گفٹ ملتا ہے۔ اسے کلیم کر کے فوراً 7 دن کے لیے پریمیم ان لاک کریں۔",
-                "جب بھی کوئی ویلکم گفٹ یا نیا ایڈمن بونس ٹاسک موجود ہو تو نیچے Bonus بٹن کے اوپر چھوٹا گفٹ لوگو نظر آئے گا۔",
-                "کسی بھی سوشل ٹاسک پر 'OPEN & COMPLETE TASK' دبائیں، واپس آ کر مفت کی دیکھیں اور 'CLAIM & UNLOCK PREMIUM' پر ٹیپ کریں۔",
+                "ہر نئے صارف کو 'Bonus' ٹیب کے اوپر 1 دن کا مفت ویلکم گفٹ ملتا ہے۔ اسے کلیم کر کے فوراً 1 دن کے لیے پریمیم ان لاک کریں۔",
+                "جب بھی کوئی ویلکم گفٹ یا نیا بونس ٹاسک موجود ہو تو نیچے Bonus بٹن کے اوپر چھوٹا گفٹ لوگو نظر آئے گا۔",
+                "YouTube چینل سبسکرائب کریں (2 دن)، Telegram چینل فالو کریں (2 دن)، WhatsApp گروپ جوائن کریں (1 دن) یا Website وزٹ کریں (1 دن)، اور واپس آ کر اپنا بونس ان لاک کریں۔",
             ),
         ),
         ManualSection(
@@ -99,6 +99,19 @@ object UserManualCatalog {
             stepsUr = listOf(
                 "NET FAST میں ڈیفالٹ تھیم سفید (White Theme) ہے۔ آپ سیٹنگز یا ہوم اسکرین کے اوپری بٹن سے کسی بھی وقت ڈارک نیوی تھیم آن یا آف کر سکتے ہیں۔",
                 "اگر آپ چاہتے ہیں کہ اسپیڈ ٹیسٹ، ون ٹیپ بوسٹ اور مانیٹرنگ شروع یا مکمل ہونے پر ایپ آواز کے ذریعے بتائے تو سیٹنگز میں 'Voice Guidance' آن رکھیں۔",
+            ),
+        ),
+        ManualSection(
+            id = "app_updates",
+            titleEn = "8. App Updates & Troubleshooting",
+            titleUr = "8۔ ایپ اپ ڈیٹس اور مسئلے کا حل",
+            stepsEn = listOf(
+                "If the app stops working properly, shows any issue, or when a new version is released, open Settings and tap 'Update App (Check Latest)'.",
+                "New updates can be released at any time, so check regularly using the 'CHECK FOR UPDATE' button inside Settings.",
+            ),
+            stepsUr = listOf(
+                "اگر ایپ ٹھیک کام نہ کر رہی ہو، کوئی مسئلہ آ رہا ہو، یا نیا ورژن آجائے تو سیٹنگز میں جا کر 'Update App (Check Latest)' پر ٹیپ کریں۔",
+                "ایپ کا نیا اپ ڈیٹ کسی بھی وقت آ سکتا ہے، اس لیے سیٹنگز میں موجود بٹن سے باقاعدگی سے چیک کرتے رہیں۔",
             ),
         ),
     )

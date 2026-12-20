@@ -81,6 +81,9 @@ class NetFastMainViewModel(
     private val _visitedBonusTaskIds = MutableStateFlow<Set<String>>(localVaultStore.loadVisitedBonusIds())
     val visitedBonusTaskIds: StateFlow<Set<String>> = _visitedBonusTaskIds.asStateFlow()
 
+    private val _visitedBonusTimestamps = MutableStateFlow<Map<String, Long>>(localVaultStore.loadVisitedBonusTimestamps())
+    val visitedBonusTimestamps: StateFlow<Map<String, Long>> = _visitedBonusTimestamps.asStateFlow()
+
     private val _claimedBonusTaskIds = MutableStateFlow<Set<String>>(localVaultStore.loadClaimedBonusIds())
     val claimedBonusTaskIds: StateFlow<Set<String>> = _claimedBonusTaskIds.asStateFlow()
 
@@ -149,7 +152,6 @@ class NetFastMainViewModel(
     init {
         startLiveTrafficAndConnectivityMonitor()
         syncBackgroundMonitoringTelemetry()
-        repository?.let { initializeCloudStreams(it) }
     }
 
     private fun initializeCloudStreams(repo: NetFastRepository) {
@@ -291,16 +293,11 @@ class NetFastMainViewModel(
         _userProfile.value = localVaultStore.loadUserProfile(guestUserId)
         _subscriptionHistory.value = localVaultStore.loadHistory()
         _welcomeGiftClaimed.value = localVaultStore.hasClaimedWelcomeGift()
+        _visitedBonusTaskIds.value = localVaultStore.loadVisitedBonusIds()
+        _visitedBonusTimestamps.value = localVaultStore.loadVisitedBonusTimestamps()
         _claimedBonusTaskIds.value = localVaultStore.loadClaimedBonusIds()
-        val localTasks = localVaultStore.loadBonusTasks()
-        val merged = (_bonusTasks.value + localTasks)
-            .distinctBy { it.id.ifBlank { "${it.platform}_${it.url}_${it.rewardKey}" } }
-            .filter { it.active }
-        _bonusTasks.value = merged
-
-        val localAdminGames = localVaultStore.loadAdminGames()
-        _adminGames.value = (_adminGames.value + localAdminGames)
-            .distinctBy { it.id.ifBlank { "${it.title}_${it.probeHost}_${it.probePort}" } }
+        _bonusTasks.value = localVaultStore.loadBonusTasks()
+        _adminGames.value = localVaultStore.loadAdminGames()
         _userCustomGames.value = localVaultStore.loadCustomGames()
         _wireGuardProfile.value = localVaultStore.loadWireGuardProfile()
         localVaultStore.loadUpdatePopupCache()?.let { cached ->
@@ -370,7 +367,7 @@ class NetFastMainViewModel(
         if (!_userProfile.value.isCurrentlyPremium) {
             _showPremiumExpiredDialog.value = true
             val msg = if (!_welcomeGiftClaimed.value) {
-                "Claim your free 7-day gift in the Bonus tab to unlock Optimization."
+                "Claim your free 1-day gift in the Bonus tab to unlock Optimization."
             } else {
                 "Your Premium pass has expired. Contact the owner or activate a new key."
             }
@@ -741,37 +738,44 @@ class NetFastMainViewModel(
 
     fun claimWelcomeGift() {
         if (_welcomeGiftClaimed.value) {
-            _uiBannerMessage.value = "You have already claimed the 7-day welcome gift on this device."
+            _uiBannerMessage.value = "You have already claimed the 1-day welcome gift on this device."
             return
         }
         localVaultStore.markWelcomeGiftClaimed()
         _welcomeGiftClaimed.value = true
         val updatedProfile = localVaultStore.activateSubscription(
             guestUserId = guestUserId,
-            planCode = SubscriptionPlan.ONE_WEEK.code,
-            durationDays = 7,
+            planCode = SubscriptionPlan.CUSTOM.code,
+            durationDays = 1,
             action = "WELCOME_GIFT",
-            note = "7-Day Free Welcome Gift",
+            note = "1-Day Free Welcome Gift",
         )
         _userProfile.value = updatedProfile
         _subscriptionHistory.value = localVaultStore.loadHistory()
-        viewModelScope.launch {
-            repository?.adminUpdateUserPremiumDirect(guestUserId, SubscriptionPlan.ONE_WEEK.code, 7)
-        }
-        _uiBannerMessage.value = "Welcome Gift unlocked! Enjoy 7 Days of Free NET FAST Premium."
-        speakIfEnabled("Welcome gift unlocked. You now have 7 days of free NET FAST Premium.")
+        _uiBannerMessage.value = "Welcome Gift unlocked! Enjoy 1 Day of Free NET FAST Premium."
+        speakIfEnabled("Welcome gift unlocked. You now have 1 day of free NET FAST Premium.")
     }
 
     fun markBonusTaskVisited(task: BonusTaskItem) {
-        val updated = localVaultStore.markBonusVisited(task.id)
-        _visitedBonusTaskIds.value = updated
-        speakIfEnabled("Task opened. Complete it and return here to claim your free Premium key.")
+        val nowMs = System.currentTimeMillis()
+        val updatedIds = localVaultStore.markBonusVisited(task.id, nowMs)
+        _visitedBonusTaskIds.value = updatedIds
+        _visitedBonusTimestamps.value = localVaultStore.loadVisitedBonusTimestamps()
+        speakIfEnabled("Link opened. Complete the task and return here to unlock your bonus.")
     }
 
     fun claimBonusTaskReward(task: BonusTaskItem) {
         if (task.id in _claimedBonusTaskIds.value) {
-            _uiBannerMessage.value = "You already claimed the bonus reward for this task."
+            _uiBannerMessage.value = "You already claimed this bonus reward on this device."
             return
+        }
+        val visitedAt = _visitedBonusTimestamps.value[task.id]
+        if (visitedAt != null && visitedAt > 0L) {
+            val elapsed = System.currentTimeMillis() - visitedAt
+            if (elapsed < LocalVaultStore.BONUS_CLAIM_DELAY_MS) {
+                _uiBannerMessage.value = "Please complete the task first and return here to unlock your bonus."
+                return
+            }
         }
         val keyDuration = localVaultStore.findLocalKeyDuration(task.rewardKey)
         val durationDays = (keyDuration ?: task.durationDays).coerceIn(1, 3650)
@@ -780,14 +784,11 @@ class NetFastMainViewModel(
             planCode = SubscriptionPlan.CUSTOM.code,
             durationDays = durationDays,
             action = "BONUS_TASK",
-            note = "${task.resolvedPlatform.displayName}: ${task.title} ($durationDays days)",
+            note = "${task.resolvedPlatform.displayName}: ${task.title} ($durationDays ${if (durationDays == 1) "day" else "days"})",
         )
         _claimedBonusTaskIds.value = localVaultStore.markBonusClaimed(task.id)
         _userProfile.value = updatedProfile
         _subscriptionHistory.value = localVaultStore.loadHistory()
-        viewModelScope.launch {
-            repository?.adminUpdateUserPremiumDirect(guestUserId, SubscriptionPlan.CUSTOM.code, durationDays)
-        }
         val dayLabel = if (durationDays == 1) "1 day" else "$durationDays days"
         _uiBannerMessage.value = "Free Bonus unlocked! NET FAST Premium is now active for $dayLabel."
         speakIfEnabled("Free bonus unlocked. NET FAST Premium is now active for $dayLabel.")
@@ -800,12 +801,13 @@ class NetFastMainViewModel(
             return
         }
 
+        // Check bonus reward keys first (1x per device)
         val matchingBonusTask = _bonusTasks.value.firstOrNull {
             LocalVaultStore.normalizeActivationKey(it.rewardKey) == cleaned
         }
         if (matchingBonusTask != null) {
             if (matchingBonusTask.id in _claimedBonusTaskIds.value) {
-                _uiBannerMessage.value = "This bonus reward key was already claimed on this device."
+                _uiBannerMessage.value = "This key is expired or has already been redeemed on this device."
                 return
             }
             claimBonusTaskReward(matchingBonusTask)
@@ -817,71 +819,27 @@ class NetFastMainViewModel(
             return
         }
 
-        viewModelScope.launch {
-            _keyRedemptionBusy.value = true
-            var activatedPlan: String? = null
-            var activatedDays = 0
-            var cloudFailureMessage: String? = null
+        _keyRedemptionBusy.value = true
+        val localRes = localVaultStore.redeemLocalKey(guestUserId, cleaned)
+        _keyRedemptionBusy.value = false
 
-            if (backendApiClient?.isConfigured() == true) {
-                val res = backendApiClient.redeemPremiumKey(guestUserId, cleaned)
-                res.onSuccess {
-                    activatedPlan = it.plan
-                    activatedDays = it.durationDays
-                }.onFailure { cloudFailureMessage = it.localizedMessage }
-            }
-
-            if (activatedPlan == null && repository != null) {
-                val fsRes = kotlinx.coroutines.withTimeoutOrNull(12_000L) {
-                    repository.redeemKeyDirect(guestUserId, cleaned)
-                }
-                when {
-                    fsRes == null -> {
-                        cloudFailureMessage = "Server timeout — check your internet connection and try again."
-                    }
-                    fsRes.isSuccess -> {
-                        val (p, d) = fsRes.getOrThrow()
-                        activatedPlan = p
-                        activatedDays = d
-                    }
-                    else -> {
-                        cloudFailureMessage = fsRes.exceptionOrNull()?.localizedMessage
-                    }
-                }
-            }
-
-            if (activatedPlan == null) {
-                val localRes = localVaultStore.redeemLocalKey(guestUserId, cleaned)
-                localRes.onSuccess { (p, d) ->
-                    activatedPlan = p
-                    activatedDays = d
-                }.onFailure { err ->
-                    // Keep the more descriptive Firestore message if server already checked it
-                    if (cloudFailureMessage.isNullOrBlank()) {
-                        cloudFailureMessage = err.localizedMessage
-                    }
-                }
-            }
-
-            _keyRedemptionBusy.value = false
-
-            val finalPlan = activatedPlan
-            if (finalPlan != null && activatedDays > 0) {
-                val planObj = SubscriptionPlan.fromCode(finalPlan)
-                val updated = localVaultStore.activateSubscription(
-                    guestUserId = guestUserId,
-                    planCode = finalPlan,
-                    durationDays = activatedDays,
-                    action = "KEY_REDEEMED",
-                    note = "${planObj.displayName} ($activatedDays days)",
-                )
-                _userProfile.value = updated
-                _subscriptionHistory.value = localVaultStore.loadHistory()
-                _uiBannerMessage.value = "Premium activated! Plan: ${planObj.displayName} ($activatedDays days)."
-                speakIfEnabled("NET FAST Premium activated for $activatedDays days.")
-            } else {
-                _uiBannerMessage.value = cloudFailureMessage ?: "Key activation failed or already redeemed."
-            }
+        localRes.onSuccess { (finalPlan, activatedDays) ->
+            val planObj = SubscriptionPlan.fromCode(finalPlan)
+            val updated = localVaultStore.activateSubscription(
+                guestUserId = guestUserId,
+                planCode = finalPlan,
+                durationDays = activatedDays,
+                action = "KEY_REDEEMED",
+                note = "${planObj.displayName} ($activatedDays days)",
+            )
+            _userProfile.value = updated
+            _subscriptionHistory.value = localVaultStore.loadHistory()
+            val dayLabel = if (activatedDays == 1) "1 day" else "$activatedDays days"
+            _uiBannerMessage.value = "Premium activated! Plan: ${planObj.displayName} ($dayLabel)."
+            speakIfEnabled("NET FAST Premium activated for $dayLabel.")
+        }.onFailure { err ->
+            _uiBannerMessage.value = err.localizedMessage
+                ?: "This key is expired or has already been redeemed on this device."
         }
     }
 
